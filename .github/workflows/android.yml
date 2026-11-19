@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   SINGBOX_VERSION: "1.14.4"
   GOMOBILE_VERSION: "v0.1.13"
@@ -89,3 +92,11 @@ jobs:
           name: VeePeeEn-android
           path: out/
           compression-level: 0
+
+      - name: Attach to GitHub release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.apk
+            out/SHA256SUMS.txt

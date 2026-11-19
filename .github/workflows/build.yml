@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   SINGBOX_VERSION: "1.14.4"
   WAILS_VERSION: "v2.17.1"
@@ -64,3 +67,9 @@ jobs:
         with:
           name: VeePeeEn-win64
           path: VeePeeEn-win64.zip
+
+      - name: Attach to GitHub release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: VeePeeEn-win64.zip
