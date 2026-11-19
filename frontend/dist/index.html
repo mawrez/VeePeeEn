@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VeePeeEn</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+  <!-- ============ COMPACT SWITCHER ============ -->
+  <section class="compact-view" id="compactView">
+    <header class="cv-head">
+      <div class="brand"><div class="logo small"><svg viewBox="0 0 32 32" width="22" height="22"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><path d="M16 2 4 7v8c0 7.2 5.1 13.4 12 15 6.9-1.6 12-7.8 12-15V7L16 2Z" fill="url(#lg2)"/><path d="m10.5 12 5.5 10 5.5-10" fill="none" stroke="#0b0d14" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="brand-name">VeePeeEn</div></div>
+      <button class="icon-btn" id="toFull" title="Expand to the full dashboard"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
+    </header>
+    <div class="cv-power">
+      <button class="power" id="cPower" title="Connect / disconnect">
+        <svg class="ring" viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="54"/><circle class="ring-fg" cx="60" cy="60" r="54"/></svg>
+        <svg class="power-icon" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+      </button>
+      <div class="conn-state" id="cState">Disconnected</div>
+      <div class="cv-server" id="cServer">Pick a server below or tap to connect the best</div>
+      <div class="cv-chips"><span class="chip-lat" id="cLat">— ms</span><span id="cClean"></span><span class="cv-rate" id="cRate"></span></div>
+    </div>
+    <div class="seg cv-seg" id="cModeSeg">
+      <button data-mode="tun">TUN · all apps</button>
+      <button data-mode="proxy">Proxy only</button>
+    </div>
+    <div class="cv-list-head"><span>Best servers</span><button class="link-btn" id="cTest">Test all</button></div>
+    <div class="cv-progress hidden" id="cProgress"><div class="bar"><i id="cBar"></i></div><span id="cProgText"></span></div>
+    <div class="cv-list" id="cList"></div>
+  </section>
+
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 32 32" width="30" height="30"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><path d="M16 2 4 7v8c0 7.2 5.1 13.4 12 15 6.9-1.6 12-7.8 12-15V7L16 2Z" fill="url(#lg)"/><path d="m10.5 12 5.5 10 5.5-10" fill="none" stroke="#0b0d14" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div><div class="brand-name">VeePeeEn</div><div class="brand-sub" id="brandSub">sing-box</div></div>
+    </div>
+    <nav>
+      <button class="nav active" data-page="servers"><svg viewBox="0 0 24 24"><path d="M4 5h16v5H4zM4 14h16v5H4z"/><circle cx="7.5" cy="7.5" r="1"/><circle cx="7.5" cy="16.5" r="1"/></svg><span>Servers</span><em id="navCount"></em></button>
+      <button class="nav" data-page="subs"><svg viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/></svg><span>Subscriptions</span></button>
+      <button class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>Settings</span></button>
+      <button class="nav" data-page="logs"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span>Logs</span></button>
+    </nav>
+    <button class="nav compact-btn" id="toCompact" title="Switch to the small switcher window"><svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg><span>Compact view</span></button>
+    <div class="side-status" id="sideStatus">
+      <div class="dot"></div>
+      <div><div class="ss-title" id="ssTitle">Disconnected</div><div class="ss-sub" id="ssSub">127.0.0.1:10809</div></div>
+    </div>
+  </aside>
+
+  <!-- ============ MAIN ============ -->
+  <main>
+    <!-- SERVERS -->
+    <section class="page active" id="page-servers">
+      <div class="hero">
+        <div class="connect-card">
+          <button class="power" id="powerBtn" title="Connect / disconnect">
+            <svg class="ring" viewBox="0 0 120 120">
+              <circle class="ring-bg" cx="60" cy="60" r="54"/>
+              <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="54"/>
+            </svg>
+            <svg class="power-icon" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+          </button>
+          <div class="conn-info">
+            <div class="conn-state" id="connState">Disconnected</div>
+            <div class="conn-server" id="connServer">Pick a server or let Auto choose the best</div>
+            <div class="conn-meta">
+              <div class="seg" id="modeSeg">
+                <button data-mode="tun" class="on">TUN · all apps</button>
+                <button data-mode="proxy">Proxy only</button>
+              </div>
+              <label class="switch small" id="sysProxyWrap" title="Set Windows system proxy while connected (Proxy mode)">
+                <input type="checkbox" id="sysProxy" /><span></span><em>System proxy</em>
+              </label>
+            </div>
+          </div>
+          <div class="traffic">
+              <div><span class="arrow up">↑</span><b id="upRate">0 B/s</b><small id="upTotal">0 B</small></div>
+              <div><span class="arrow down">↓</span><b id="downRate">0 B/s</b><small id="downTotal">0 B</small></div>
+              <div><span class="arrow ping">◷</span><b id="connLatency">—</b><small id="connSince">latency</small></div>
+          </div>
+        </div>
+
+        <div class="test-card">
+          <div class="test-head">
+            <div>
+              <div class="card-title">Mass tester</div>
+              <div class="card-sub" id="testSummary">Fetch every enabled subscription and find what actually works.</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn primary" id="testBtn"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg>Test all</button>
+              <button class="btn danger hidden" id="cancelBtn"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Cancel</button>
+              <button class="btn" id="retestBtn" title="Re-test only the servers currently in the list">Re-test list</button>
+            </div>
+          </div>
+          <div class="stages" id="stages">
+            <div class="stage" data-stage="fetch"><div class="st-top"><span class="st-name">Fetch</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+            <div class="stage" data-stage="tcp"><div class="st-top"><span class="st-name">Stage 1 · TCP</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+            <div class="stage" data-stage="real"><div class="st-top"><span class="st-name">Stage 2 · Real test</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+            <div class="stage" data-stage="exit"><div class="st-top"><span class="st-name">Stage 3 · Exit IP</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+            <div class="stage" data-stage="fraud"><div class="st-top"><span class="st-name">Stage 4 · Clean check</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+          </div>
+          <div class="best-src" id="bestSources"></div>
+          <div class="data-used" id="dataUsed" title="Estimated data this test run used: subscription downloads + every byte our test clients moved through the proxies + an estimate for proxy/TLS handshakes"></div>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-tools">
+          <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="filter" placeholder="Filter by name, country, ISP, protocol…" /></div>
+          <div class="chips" id="chips">
+            <button class="chip on" data-f="all">All</button>
+            <button class="chip" data-f="Clean">Clean</button>
+            <button class="chip" data-f="Medium">Medium</button>
+            <button class="chip" data-f="Dirty">Dirty</button>
+          </div>
+          <div class="spacer"></div>
+          <div class="dropdown">
+            <button class="btn" id="speedBtn" title="Download a short sample through the top servers of the current (sorted / filtered) list"><svg viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.3 17a9 9 0 1 1 17.4 0"/></svg><span id="speedBtnLabel">Test speed</span></button>
+            <div class="menu speed-menu" id="speedMenu">
+              <div class="menu-note" id="speedNote">Top of the current list · 512 KB each · 2 at a time</div>
+              <button data-n="10">Top 10 <em data-est="10"></em></button>
+              <button data-n="20">Top 20 <em data-est="20"></em></button>
+              <button data-n="30">Top 30 <em data-est="30"></em></button>
+              <div class="menu-custom"><span>Top</span><input type="number" id="speedCustomN" min="1" max="200" value="50" /><em id="speedCustomEst"></em><button class="btn small primary" id="speedCustomGo">Run</button></div>
+            </div>
+          </div>
+          <button class="btn" id="autoBtn" title="Lowest latency among Clean servers, else best overall"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>Auto: connect best</button>
+          <div class="dropdown">
+            <button class="btn" id="exportBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Export</button>
+            <div class="menu" id="exportMenu">
+              <button data-x="copy">Copy subscription (base64)</button>
+              <button data-x="copyClean">Copy Clean only</button>
+              <button data-x="save">Save to file…</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap" id="tableWrap">
+          <table id="tbl">
+            <thead><tr>
+              <th data-k="name">Server</th>
+              <th data-k="proto">Protocol</th>
+              <th data-k="cc">Exit</th>
+              <th data-k="delay" class="num sorted asc" title="Best warm request on a kept-alive tunnel (comparable to v2rayN real delay)">Latency</th>
+              <th data-k="coldMs" class="num" title="First request: proxy handshake + TLS + HTTP">Cold</th>
+              <th data-k="speedKBps" class="num">Speed</th>
+              <th data-k="exitIp">Exit IP</th>
+              <th data-k="isp">ISP</th>
+              <th data-k="clean" class="num">Clean</th>
+              <th></th>
+            </tr></thead>
+            <tbody id="tbody"></tbody>
+          </table>
+          <div class="empty" id="empty">
+            <div class="empty-icon">⚡</div>
+            <div class="empty-title">No tested servers yet</div>
+            <div class="empty-sub">Press <b>Test all</b> — results stream in as soon as each server passes.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SUBSCRIPTIONS -->
+    <section class="page" id="page-subs">
+      <header class="page-head">
+        <div><h1>Subscriptions</h1><p>Fetched direct first, then through the active connection, then via the jsDelivr mirror (raw.githubusercontent is often blocked).</p></div>
+        <div class="btn-row"><button class="btn" id="restoreSubsBtn">Restore defaults</button><button class="btn primary" id="fetchSubsBtn">Fetch now</button></div>
+      </header>
+      <div class="add-sub">
+        <input id="subUrl" placeholder="https://… subscription URL (base64 or plain list)" />
+        <input id="subName" placeholder="Name (optional)" class="name" />
+        <button class="btn primary" id="addSubBtn">Add</button>
+      </div>
+      <div class="sub-list" id="subList"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <header class="page-head">
+        <div><h1>Settings</h1><p>Defaults are tuned for ~2000 servers. Saved automatically to <code id="dataDir"></code>.</p></div>
+        <div class="btn-row"><button class="btn" id="openDirBtn">Open data folder</button><button class="btn" id="resetBtn">Reset to defaults</button></div>
+      </header>
+      <div class="settings-grid" id="settingsForm">
+        <div class="set-card">
+          <h3>Connection</h3>
+          <label>Mode<select data-s="mode"><option value="tun">TUN — route all apps (admin)</option><option value="proxy">Proxy only (SOCKS5/HTTP)</option></select></label>
+          <label>Local mixed proxy port (SOCKS5 + HTTP)<input type="number" data-s="port" min="1" max="65535" /></label>
+          <label class="check"><input type="checkbox" data-s="systemProxy" />Set Windows system proxy while connected</label>
+          <label class="check"><input type="checkbox" data-s="allowLan" />Allow LAN devices to use the proxy port</label>
+          <label class="check"><input type="checkbox" data-s="autoConnectAfterTest" />Auto-connect to the best server after a test</label>
+          <h3>DNS</h3>
+          <label class="check" title="ON: apps' DNS lookups are answered by VeePeeEn with DNS-over-HTTPS to the server below, carried THROUGH the proxy (no DNS leak, sites see the VPN's resolver). OFF: no DoH and nothing sent to a DNS server through the proxy; apps' lookups go to your normal system/ISP resolver directly. That leaks which sites you visit to your ISP and can return poisoned/filtered answers, but avoids a slow or broken DoH path. Proxy server domains are always resolved with system DNS either way."><input type="checkbox" data-s="tunnelDns" />Tunnel DNS (in-app DNS)</label>
+          <label id="remoteDnsWrap">Remote DNS (DoH through the tunnel)<input data-s="remoteDns" /></label>
+          <div class="hint" id="dnsHint"></div>
+        </div>
+        <div class="set-card">
+          <h3>Stage 1 · TCP pre-filter</h3>
+          <label>Concurrency<input type="number" data-s="tcpConcurrency" min="8" max="2048" /></label>
+          <label>Timeout (ms)<input type="number" data-s="tcpTimeoutMs" min="300" max="20000" /></label>
+          <h3>Stage 2 · Real proxied test</h3>
+          <label>Test URL<input data-s="testUrl" list="testUrls" /><datalist id="testUrls"></datalist></label>
+          <label>Confirm URL (empty = off)<input data-s="confirmUrl" /></label>
+          <div class="two">
+            <label>Timeout (ms)<input type="number" data-s="delayTimeoutMs" min="1000" max="30000" /></label>
+            <label title="Requests after the cold one, on the same kept-alive tunnel; Latency = the best of them">Warm requests<input type="number" data-s="rounds" min="1" max="5" /></label>
+          </div>
+          <div class="two">
+            <label title="Servers tested at the same time across all processes. Lower = gentler on a slow line">Tests in flight (total)<input type="number" data-s="inFlight" min="4" max="256" /></label>
+            <label>Batch size<input type="number" data-s="batchSize" min="10" max="1000" /></label>
+          </div>
+          <label>Parallel sing-box processes<input type="number" data-s="parallelBatches" min="1" max="8" /></label>
+        </div>
+        <div class="set-card">
+          <h3>Stage 3 + 4 · Exit IP &amp; clean check</h3>
+          <label>Deep-check the best N survivors<input type="number" data-s="maxDeep" min="1" max="500" /></label>
+          <h3>Speed test (on demand only)</h3>
+          <div class="hint">Never runs automatically. Use “Test speed” in the toolbar or on a server.</div>
+          <div class="two">
+            <label>Sample bytes<input type="number" data-s="speedBytes" min="65536" max="50000000" /></label>
+            <label>Cap (s)<input type="number" data-s="speedTimeoutSec" min="2" max="60" /></label>
+          </div>
+          <h3>Stage 4 · Fraud / cleanliness</h3>
+          <label class="check"><input type="checkbox" data-s="fraudCheck" />Check ip-api.com, ipapi.is, proxycheck.io</label>
+          <label>ipapi.is API key (free; unlocks VPN/abuser flags)<input data-s="ipapiIsKey" placeholder="optional" /></label>
+          <label>proxycheck.io API key (free; higher limit)<input data-s="proxyCheckKey" placeholder="optional" /></label>
+        </div>
+      </div>
+      <div class="about" id="about"></div>
+    </section>
+
+    <!-- LOGS -->
+    <section class="page" id="page-logs">
+      <header class="page-head">
+        <div><h1>Logs</h1><p>Tester and sing-box output.</p></div>
+        <div class="btn-row"><label class="switch small"><input type="checkbox" id="autoscroll" checked /><span></span><em>Auto-scroll</em></label><button class="btn" id="clearLogsBtn">Clear</button></div>
+      </header>
+      <pre class="logs" id="logs"></pre>
+    </section>
+  </main>
+
+  <!-- DETAILS DRAWER -->
+  <aside class="drawer" id="drawer">
+    <div class="drawer-head">
+      <div><div class="dr-title" id="drTitle"></div><div class="dr-sub" id="drSub"></div></div>
+      <button class="icon-btn" id="drClose">✕</button>
+    </div>
+    <div class="drawer-body" id="drBody"></div>
+    <div class="drawer-foot">
+      <button class="btn" id="drSpeed" title="Download a short sample through this server">Test speed</button>
+      <button class="btn" id="drCopy">Copy link</button>
+      <button class="btn primary" id="drConnect">Connect</button>
+    </div>
+  </aside>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

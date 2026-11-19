@@ -1,0 +1,91 @@
+name: build-android
+
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  SINGBOX_VERSION: "1.14.4"
+  GOMOBILE_VERSION: "v0.1.13"
+  GO_TAGS: "with_gvisor,with_quic,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.10"
+          cache-dependency-path: mobile/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+          add-to-path: false
+
+      - name: Shared core unit tests
+        run: go test ./core -run 'TestStrip|TestParse' -count=1
+
+      - name: In-process sing-box tests (linux)
+        working-directory: mobile
+        run: go test -tags "$GO_TAGS" -ldflags=-checklinkname=0 -run 'TestInproc|TestConnectConfig' -count=1 ./vpncore
+
+      - name: Install gomobile (SagerNet fork, as used by sing-box)
+        run: |
+          go install github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION
+          go install github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build Go AAR (VeePeeEn core + sing-box, one Go runtime)
+        working-directory: mobile
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p ../android/app/libs
+          gomobile bind -v \
+            -target android/arm64,android/arm \
+            -androidapi 24 \
+            -javapkg=com.veepeeen.gocore \
+            -trimpath -buildvcs=false \
+            -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=$SINGBOX_VERSION" \
+            -tags "$GO_TAGS" \
+            -o ../android/app/libs/vpncore.aar \
+            ./vpncore
+          ls -la ../android/app/libs
+          unzip -l ../android/app/libs/vpncore.aar | grep -E "\.so|classes.jar|AndroidManifest"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build APKs (release, signed)
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace -PversionCode=${{ github.run_number }}
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          d=android/app/build/outputs/apk/release
+          ls -la $d
+          cp $d/app-universal-release.apk out/VeePeeEn-android-universal.apk
+          cp $d/app-arm64-v8a-release.apk out/VeePeeEn-android-arm64-v8a.apk
+          cp $d/app-armeabi-v7a-release.apk out/VeePeeEn-android-armeabi-v7a.apk
+          cp packaging/README-android.txt out/
+          cd out && sha256sum *.apk | tee SHA256SUMS.txt
+          unzip -l VeePeeEn-android-universal.apk | grep -E "libgojni|AndroidManifest"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeePeeEn-android
+          path: out/
+          compression-level: 0

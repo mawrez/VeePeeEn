@@ -1,0 +1,66 @@
+name: build-windows
+
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  SINGBOX_VERSION: "1.14.4"
+  WAILS_VERSION: "v2.17.1"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+
+      - name: Download official sing-box
+        shell: pwsh
+        run: |
+          $v = "${{ env.SINGBOX_VERSION }}"
+          $url = "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-windows-amd64.zip"
+          Invoke-WebRequest $url -OutFile sb.zip
+          Expand-Archive sb.zip -DestinationPath sb
+          Copy-Item "sb/sing-box-$v-windows-amd64/*" -Destination . -Include sing-box.exe,libcronet.dll
+
+      - name: Unit tests (configs validated by the real sing-box.exe)
+        shell: pwsh
+        run: |
+          $env:SINGBOX = "$PWD\sing-box.exe"
+          go test ./core -v
+
+      - name: Build (wails)
+        run: wails build -platform windows/amd64 -clean -trimpath -ldflags "-s -w"
+
+      - name: Fallback build (plain go) if wails failed
+        if: failure()
+        shell: pwsh
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          go-winres simply --icon build/appicon.png --manifest gui --admin --product-name VeePeeEn --product-version 1.1.0 --file-version 1.1.0
+          New-Item -ItemType Directory -Force build/bin | Out-Null
+          $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
+          go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/bin/VeePeeEn.exe .
+
+      - name: Package
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path build/bin/VeePeeEn.exe)) { throw "no exe built" }
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          Copy-Item build/bin/VeePeeEn.exe, sing-box.exe, libcronet.dll, packaging/README.txt -Destination pkg
+          Compress-Archive -Path pkg/* -DestinationPath VeePeeEn-win64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VeePeeEn-win64
+          path: VeePeeEn-win64.zip

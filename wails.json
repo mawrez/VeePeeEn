@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "VeePeeEn",
+  "outputfilename": "VeePeeEn",
+  "frontend:dir": "frontend",
+  "frontend:install": "",
+  "frontend:build": "",
+  "wailsjsdir": "",
+  "author": {
+    "name": "VeePeeEn"
+  },
+  "info": {
+    "companyName": "VeePeeEn",
+    "productName": "VeePeeEn",
+    "productVersion": "1.1.0",
+    "copyright": "MIT",
+    "comments": "Mass-tests free v2ray subscriptions and connects through the best server (sing-box)"
+  }
+}

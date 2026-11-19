@@ -1,0 +1,21 @@
+# build outputs
+build/bin/
+/dist/
+/testrun/
+frontend/wailsjs/
+*.exe
+*.zip
+*.apk
+*.aar
+*.log
+/out/
+
+# android / gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/libs/*.aar
+.gradle/
+.idea/
+*.iml

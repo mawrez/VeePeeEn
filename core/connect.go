@@ -1,0 +1,266 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+)
+
+// ConnState is pushed to the UI.
+type ConnState struct {
+	State       string `json:"state"` // disconnected|connecting|connected|error
+	Error       string `json:"error,omitempty"`
+	ServerID    string `json:"serverId"`
+	ServerName  string `json:"serverName"`
+	Proto       string `json:"proto"`
+	CC          string `json:"cc"`
+	Mode        string `json:"mode"`
+	Port        int    `json:"port"`
+	SystemProxy bool   `json:"systemProxy"`
+	Since       int64  `json:"since"`
+	Latency     int    `json:"latency"` // warm (keep-alive) request through the live connection
+	ColdLatency int    `json:"coldLatency"`
+	TunnelDNS   bool   `json:"tunnelDns"`
+	Up          int64  `json:"up"`   // bytes/s
+	Down        int64  `json:"down"` // bytes/s
+	TotalUp     int64  `json:"totalUp"`
+	TotalDown   int64  `json:"totalDown"`
+}
+
+// RuntimeState is persisted for crash recovery.
+type RuntimeState struct {
+	SysProxySet bool        `json:"sysProxySet"`
+	Backup      ProxyBackup `json:"backup"`
+}
+
+// Connector manages the single live sing-box connection.
+type Connector struct {
+	SB        Engine
+	Store     *Store
+	OnState   func(ConnState)
+	OnLog     func(string)
+	SelfNames []string
+	Android   bool // build the TUN config for an Android VpnService (platform TUN, no process rules)
+
+	mu     sync.Mutex
+	proc   Instance
+	cancel context.CancelFunc
+	st     ConnState
+	gen    int
+}
+
+const runtimeFile = "runtime.json"
+
+// RecoverAfterCrash restores the system proxy if a previous run left it set.
+func (c *Connector) RecoverAfterCrash() string {
+	var rs RuntimeState
+	if c.Store.Load(runtimeFile, &rs) && rs.SysProxySet {
+		_ = RestoreSystemProxy(rs.Backup)
+		_ = c.Store.Save(runtimeFile, RuntimeState{})
+		return "restored system proxy left over from a previous session"
+	}
+	return ""
+}
+
+// State returns the current state.
+func (c *Connector) State() ConnState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.st
+}
+
+func (c *Connector) push(update func(*ConnState)) {
+	c.mu.Lock()
+	update(&c.st)
+	st := c.st
+	c.mu.Unlock()
+	if c.OnState != nil {
+		c.OnState(st)
+	}
+}
+
+func (c *Connector) logf(f string, a ...any) {
+	if c.OnLog != nil {
+		c.OnLog(fmt.Sprintf(f, a...))
+	}
+}
+
+func resolveServer(host string) []string {
+	if ip := net.ParseIP(host); ip != nil {
+		return []string{ip.String()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range addrs {
+		out = append(out, a.IP.String())
+	}
+	return out
+}
+
+// BuildConfig returns the config Connect would use (also used by the headless check).
+func (c *Connector) BuildConfig(r *Result, s Settings, apiPort int, secret string) map[string]any {
+	return ConnectConfig(r.Outbound, ConnectOptions{
+		Mode: s.Mode, Port: s.Port, AllowLAN: s.AllowLAN, TunnelDNS: s.TunnelDNS, RemoteDNS: s.RemoteDNS,
+		ServerIPs: resolveServer(r.Server), APIPort: apiPort, Secret: secret, SelfExe: c.SelfNames, Android: c.Android,
+	})
+}
+
+// Connect starts a connection through r.
+func (c *Connector) Connect(r *Result, s Settings) error {
+	s.Normalize()
+	c.Disconnect()
+	if s.Mode == "tun" && !IsElevated() {
+		err := fmt.Errorf("TUN mode needs administrator rights: restart VeePeeEn as administrator or switch to Proxy mode")
+		c.push(func(st *ConnState) { *st = ConnState{State: "error", Error: err.Error(), Mode: s.Mode} })
+		return err
+	}
+	c.mu.Lock()
+	c.gen++
+	gen := c.gen
+	c.mu.Unlock()
+	c.push(func(st *ConnState) {
+		*st = ConnState{State: "connecting", ServerID: r.ID, ServerName: r.Name, Proto: r.Proto, CC: r.CC, Mode: s.Mode, Port: s.Port, TunnelDNS: s.TunnelDNS}
+	})
+	fail := func(err error) error {
+		c.push(func(st *ConnState) { st.State = "error"; st.Error = err.Error() })
+		c.logf("connect failed: %v", err)
+		return err
+	}
+	apiPort, err := FreePort()
+	if err != nil {
+		return fail(err)
+	}
+	secret := randHex(12)
+	cfg := c.BuildConfig(r, s, apiPort, secret)
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := c.SB.Check(ctx, cfg); err != nil {
+		cancel()
+		return fail(fmt.Errorf("config rejected by sing-box: %s", firstLine(err.Error())))
+	}
+	p, err := c.SB.Start(cfg, apiPort, secret, func(line string) { c.logf("[sing-box] %s", line) })
+	if err != nil {
+		cancel()
+		return fail(err)
+	}
+	if err := p.WaitReady(ctx, 25*time.Second); err != nil {
+		p.Stop()
+		cancel()
+		return fail(fmt.Errorf("sing-box did not start: %s", firstLine(err.Error())))
+	}
+	c.mu.Lock()
+	c.proc, c.cancel = p, cancel
+	c.mu.Unlock()
+
+	sysSet := false
+	if s.SystemProxy {
+		backup, _ := ReadSystemProxy()
+		// never back up our own setting as "the user's"
+		if backup.Enable == 1 && backup.Server == fmt.Sprintf("127.0.0.1:%d", s.Port) {
+			backup = ProxyBackup{Saved: true}
+		}
+		if err := SetSystemProxy(s.Port); err != nil {
+			c.logf("system proxy: %v", err)
+		} else {
+			sysSet = true
+			_ = c.Store.Save(runtimeFile, RuntimeState{SysProxySet: true, Backup: backup})
+		}
+	}
+	c.push(func(st *ConnState) {
+		st.State, st.Since, st.SystemProxy, st.Error = "connected", time.Now().Unix(), sysSet, ""
+	})
+	dnsDesc := "tunnel DNS (DoH " + s.RemoteDNS + " via proxy)"
+	if !s.TunnelDNS {
+		dnsDesc = "system DNS (tunnel DNS off)"
+	}
+	c.logf("connected via %s (%s, %s mode, mixed proxy 127.0.0.1:%d, %s)", r.Name, r.Proto, s.Mode, s.Port, dnsDesc)
+
+	// latency check through the live connection (cold + warm, same method as the tester)
+	go func() {
+		cl := proxyClient(nil, s.Port, 0, time.Duration(s.DelayTimeoutMs+1000)*time.Millisecond)
+		defer closeClient(cl)
+		pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, time.Duration(s.DelayTimeoutMs)*time.Millisecond)
+		if err == nil {
+			c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
+			c.logf("latency through the connection: %d ms warm, %d ms cold", pr.Best, pr.Cold)
+		} else {
+			c.logf("post-connect check failed: %v", err)
+		}
+	}()
+	// traffic stream (reconnects if the stream drops)
+	go func() {
+		for ctx.Err() == nil {
+			_ = p.Traffic(ctx, func(up, down int64) {
+				c.push(func(st *ConnState) {
+					if st.State == "connected" {
+						st.Up, st.Down = up, down
+						st.TotalUp += up
+						st.TotalDown += down
+					}
+				})
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}()
+	// crash watcher
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-p.Done():
+			c.mu.Lock()
+			same := c.gen == gen && c.proc == p
+			c.mu.Unlock()
+			if same {
+				c.logf("sing-box exited unexpectedly:\n%s", p.Tail())
+				c.Disconnect()
+				c.push(func(st *ConnState) { st.State = "error"; st.Error = "sing-box exited unexpectedly (see Logs)" })
+			}
+		}
+	}()
+	return nil
+}
+
+// Disconnect stops the connection and restores the system proxy.
+func (c *Connector) Disconnect() {
+	c.mu.Lock()
+	p, cancel := c.proc, c.cancel
+	c.proc, c.cancel = nil, nil
+	c.gen++
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if p != nil {
+		p.Stop()
+		c.logf("disconnected")
+	}
+	var rs RuntimeState
+	if c.Store.Load(runtimeFile, &rs) && rs.SysProxySet {
+		_ = RestoreSystemProxy(rs.Backup)
+		_ = c.Store.Save(runtimeFile, RuntimeState{})
+	}
+	c.push(func(st *ConnState) {
+		mode, port := st.Mode, st.Port
+		*st = ConnState{State: "disconnected", Mode: mode, Port: port}
+	})
+}
+
+// ProxyURL returns the local proxy URL if connected, else "".
+func (c *Connector) ProxyURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.proc == nil || c.st.State != "connected" {
+		return ""
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", c.st.Port)
+}
