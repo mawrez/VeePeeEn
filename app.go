@@ -17,7 +17,7 @@ import (
 	"veepeeen/core"
 )
 
-const appVersion = "1.1.0"
+const appVersion = "1.1.1"
 
 // App is bound to the frontend (window.go.main.App.*).
 type App struct {

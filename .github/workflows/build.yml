@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           go install github.com/tc-hib/go-winres@latest
-          go-winres simply --icon build/appicon.png --manifest gui --admin --product-name VeePeeEn --product-version 1.1.0 --file-version 1.1.0
+          go-winres simply --icon build/appicon.png --manifest gui --admin --product-name VeePeeEn --product-version 1.1.1 --file-version 1.1.1
           New-Item -ItemType Directory -Force build/bin | Out-Null
           $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
           go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/bin/VeePeeEn.exe .

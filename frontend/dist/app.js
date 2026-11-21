@@ -130,9 +130,17 @@ function renderCompactConn() {
   $$("#cList .cv-item").forEach((el) => el.classList.toggle("live", st === "connected" && el.dataset.id === c.serverId));
 }
 const labelRank = (r) => ({ Clean: 0, Medium: 1, Dirty: 3 }[r.cleanLabel] ?? 2);
+// The compact list mirrors the full view exactly: same sort column, direction and filters,
+// so "the first server" means the same thing in both layouts.
+const sortName = { delay: "latency", coldMs: "cold latency", speedKBps: "speed", clean: "clean score", name: "name", cc: "country", isp: "ISP", exitIp: "exit IP", proto: "protocol" };
 function bestList(n = 15) {
-  return [...S.results.values()].filter((r) => r.delay > 0)
-    .sort((a, b) => labelRank(a) - labelRank(b) || a.delay - b.delay).slice(0, n);
+  return visibleRows().filter((r) => r.delay > 0).slice(0, n);
+}
+function renderCompactHead() {
+  const el = $("#cListTitle");
+  if (!el) return;
+  const filtered = S.filter.trim() || S.label !== "all";
+  el.textContent = `Best servers · by ${sortName[S.sortKey] || S.sortKey}${S.sortDir === -1 ? " (reversed)" : ""}${filtered ? " · filtered" : ""}`;
 }
 let cListQueued = false;
 function renderCompactList() {
@@ -142,6 +150,7 @@ function renderCompactList() {
     cListQueued = false;
     const live = S.conn.state === "connected" ? S.conn.serverId : null;
     const rows = bestList();
+    renderCompactHead();
     $("#cList").innerHTML = rows.length ? rows.map((r) => `
       <button class="cv-item ${r.id === live ? "live" : ""}" data-id="${r.id}" title="${esc(r.name)} — click to connect">
         <span class="flag">${flag(r.cc) || "·"}</span>
@@ -156,7 +165,14 @@ $("#cList").addEventListener("click", (e) => {
   const it = e.target.closest(".cv-item");
   if (it) { S.selected = it.dataset.id; call("Connect", it.dataset.id); }
 });
-$("#cPower").addEventListener("click", () => $("#powerBtn").click());
+$("#cPower").addEventListener("click", () => {
+  const st = S.conn.state;
+  if (st !== "connected" && st !== "connecting" && !(S.selected && S.results.has(S.selected))) {
+    const top = bestList(1)[0];
+    if (top) { S.selected = top.id; return call("Connect", top.id); }
+  }
+  $("#powerBtn").click();
+});
 $("#cTest").addEventListener("click", () => (S.testing ? call("CancelTest") : $("#testBtn").click()));
 function applyLayout(layout) {
   document.body.classList.toggle("compact", layout !== "full");
