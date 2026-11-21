@@ -1,4 +1,4 @@
-VeePeeEn 1.1.0 - free v2ray subscription mass-tester + VPN (Windows x64)
+VeePeeEn 1.2.0 - free v2ray subscription mass-tester + VPN (Windows x64)
 =======================================================================
 
 WHAT'S IN THE ZIP
@@ -7,6 +7,13 @@ WHAT'S IN THE ZIP
   libcronet.dll    shipped with the official sing-box release (only used by "naive" proxies)
   README.txt       this file
 Keep all files in the same folder.
+
+INSTALLER (recommended)
+  VeePeeEn-<version>-setup.exe installs to %LOCALAPPDATA%\Programs\VeePeeEn (no admin
+  needed to install), adds Start Menu + Desktop shortcuts (right-click -> Pin to taskbar) and an
+  uninstaller (Settings -> Apps). Installed copies update themselves: an "Update" button appears
+  in the header when a new version is out; nothing downloads until you click it.
+  This zip is the portable version (no auto-update).
 
 RUNNING (as administrator)
   1. Unzip anywhere (e.g. C:\Tools\VeePeeEn). Do not run it from inside the zip.

@@ -503,7 +503,7 @@ $("#drCopy").addEventListener("click", async () => {
   const r = S.results.get(S.selected);
   if (r) { await call("CopyText", r.link); toast("Link copied"); }
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDrawer(); if (!S.upd?.downloading) closeUpdate(); } });
 
 // ---------- export ----------
 $("#exportBtn").addEventListener("click", (e) => { e.stopPropagation(); $("#exportMenu").classList.toggle("open"); });
@@ -626,6 +626,73 @@ function addLog(line) {
 }
 $("#clearLogsBtn").addEventListener("click", () => { logLines.length = 0; $("#logs").textContent = ""; call("ClearLogs"); });
 
+// ---------- updates ----------
+// The backend checks a few KB on startup (+ every 6h if enabled). Nothing downloads until the user
+// confirms in the dialog; then it downloads, verifies SHA-256, disconnects, installs silently and restarts.
+S.upd = {};
+const mb = (n) => (n ? (n / 1048576).toFixed(1) + " MB" : "");
+function renderUpdate() {
+  const u = S.upd || {};
+  const busy = u.downloading || u.installing;
+  const show = !!(u.enabled && u.available);
+  const pct = u.total ? Math.min(100, (u.done / u.total) * 100) : 0;
+  const pillText = u.installing ? "Installing…" : u.downloading ? `Updating ${pct.toFixed(0)}%` : `Update ${u.version ? "v" + u.version : ""}`;
+  ["#updPill", "#cUpdPill"].forEach((id) => {
+    const el = $(id); if (!el) return;
+    el.classList.toggle("hidden", !show);
+    el.classList.toggle("busy", !!busy);
+    $("span", el).textContent = pillText;
+    el.title = show ? `VeePeeEn ${u.version} is available (you have ${u.current}). Click for details.` : "";
+  });
+  // settings status line
+  const stEl = $("#updStatus");
+  if (stEl) {
+    stEl.textContent = !u.enabled ? "Updates are not available in this build."
+      : u.checking ? "Checking…"
+      : u.error ? "Last check failed: " + u.error
+      : u.available ? `Version ${u.version} is available.`
+      : u.checkedAt ? `You have the latest version (${u.current}) · checked ${ago(u.checkedAt)}`
+      : "Not checked yet.";
+    $("#updCheckBtn").disabled = !u.enabled || u.checking || busy;
+  }
+  // dialog
+  $("#updTitle").textContent = u.version ? `Update to VeePeeEn ${u.version}` : "Update available";
+  $("#updMeta").textContent = [u.current ? `you have ${u.current}` : "", mb(u.size), u.published ? String(u.published).slice(0, 10) : ""].filter(Boolean).join(" · ");
+  $("#updNotes").textContent = (u.notes || "").trim();
+  $("#updProg").classList.toggle("hidden", !(busy || (u.done > 0 && u.dlError)));
+  $("#updBar").style.width = (u.installing ? 100 : pct).toFixed(1) + "%";
+  $("#updProgText").textContent = u.installing ? "Verified · disconnecting and starting the installer…"
+    : `${mb(u.done) || "0 MB"} / ${mb(u.total || u.size) || "?"}${u.total ? ` · ${pct.toFixed(0)}%` : ""}${u.source ? " · " + u.source : ""}`;
+  const err = u.dlError && u.dlError !== "cancelled" ? u.dlError : "";
+  $("#updErr").classList.toggle("hidden", !err);
+  $("#updErr").textContent = err ? "Update failed: " + err : "";
+  $("#updGo").classList.toggle("hidden", !!busy);
+  $("#updGo").textContent = u.dlError ? (u.done > 0 ? "Resume download" : "Retry") : "Download & install";
+  $("#updGo").disabled = !u.available;
+  $("#updCancel").classList.toggle("hidden", !u.downloading);
+  $("#updLater").classList.toggle("hidden", !!busy);
+  $("#updClose").classList.toggle("hidden", !!u.installing);
+}
+function openUpdate() { renderUpdate(); $("#updModal").classList.remove("hidden"); }
+function closeUpdate() { if (!S.upd.installing) $("#updModal").classList.add("hidden"); }
+$("#updPill").addEventListener("click", openUpdate);
+$("#cUpdPill").addEventListener("click", openUpdate);
+$("#updClose").addEventListener("click", closeUpdate);
+$("#updLater").addEventListener("click", closeUpdate);
+$("#updModal").addEventListener("click", (e) => { if (e.target.id === "updModal" && !S.upd.downloading) closeUpdate(); });
+$("#updGo").addEventListener("click", async () => {
+  S.upd = { ...S.upd, dlError: "" }; renderUpdate();
+  try { await API.StartUpdate(); }
+  catch (e) { S.upd = { ...S.upd, dlError: String(e?.message ?? e) }; renderUpdate(); }
+});
+$("#updCancel").addEventListener("click", () => call("CancelUpdate"));
+$("#updCheckBtn").addEventListener("click", async () => {
+  S.upd = { ...S.upd, checking: true }; renderUpdate();
+  try { S.upd = await API.CheckForUpdates(); } catch (e) { S.upd = { ...S.upd, checking: false, error: String(e?.message ?? e) }; }
+  renderUpdate();
+  if (S.upd.available) toast(`VeePeeEn ${S.upd.version} is available`);
+});
+
 // ---------- events ----------
 function wire() {
   RT.EventsOn("progress", onProgress);
@@ -652,6 +719,11 @@ function wire() {
   RT.EventsOn("log", addLog);
   RT.EventsOn("speed", onSpeed);
   RT.EventsOn("speed:error", (m) => toast("Speed test failed: " + m, true));
+  RT.EventsOn("update", (u) => {
+    const fresh = u.available && !(S.upd && S.upd.available && S.upd.version === u.version);
+    S.upd = u; renderUpdate();
+    if (fresh && !u.downloading) toast(`VeePeeEn ${u.version} is available — click Update to install`);
+  });
 }
 
 async function init() {
@@ -670,6 +742,7 @@ async function init() {
   setTesting(!!st.testing);
   fillSettings(); renderMode(); renderSubs(); renderConn(); renderTable();
   applyLayout(S.settings.layout || "compact");
+  S.upd = st.update || {}; renderUpdate();
   if (!st.admin && S.settings.mode === "tun") toast("Not running as administrator — TUN mode is unavailable, use Proxy mode or restart as admin", true);
 }
 init();

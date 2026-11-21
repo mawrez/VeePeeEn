@@ -17,7 +17,7 @@ import (
 	"veepeeen/core"
 )
 
-const appVersion = "1.1.1"
+const appVersion = "1.2.0"
 
 // App is bound to the frontend (window.go.main.App.*).
 type App struct {
@@ -43,6 +43,8 @@ type App struct {
 
 	speedMu     sync.Mutex
 	speedCancel context.CancelFunc
+
+	upd updater
 }
 
 // NewApp creates the app.
@@ -108,6 +110,7 @@ func (a *App) startup(ctx context.Context) {
 	a.log("VeePeeEn %s · %s · data in %s · admin=%v", appVersion, a.sb.Version(), st.Dir, core.IsElevated())
 
 	go a.flushLoop()
+	go a.updateLoop()
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -168,6 +171,7 @@ type State struct {
 	Testing  bool                `json:"testing"`
 	Logs     []string            `json:"logs"`
 	TestURLs []string            `json:"testUrls"`
+	Update   UpdateState         `json:"update"`
 }
 
 // GetState returns the full UI state.
@@ -181,7 +185,7 @@ func (a *App) GetState() State {
 	testing := a.testing
 	a.testMu.Unlock()
 	return State{Version: appVersion, SingBox: a.sb.Version(), DataDir: a.store.Dir, Admin: core.IsElevated(),
-		Settings: a.settings, Subs: a.subs, Results: a.results, Conn: a.conn.State(), Testing: testing, Logs: logs, TestURLs: core.TestURLChoices}
+		Settings: a.settings, Subs: a.subs, Results: a.results, Conn: a.conn.State(), Testing: testing, Logs: logs, TestURLs: core.TestURLChoices, Update: a.updState()}
 }
 
 // SaveSettings persists settings.

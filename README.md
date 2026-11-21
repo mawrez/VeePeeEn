@@ -40,16 +40,39 @@ Android: allow "Install unknown apps" for your browser or file manager, then acc
 | `android/` | Android app (Kotlin, Jetpack Compose) |
 | `cmd/headless/` | Headless test harness |
 | `.github/workflows/` | CI builds; pushing a `v*` tag publishes a release |
+| `build/windows/installer/` | NSIS installer script |
+| `scripts/publish-release.sh`, `releases-repo-template/` | Release channel publishing |
 
 ## Building
 
-Everything builds on GitHub Actions. To cut a release, push a tag:
+Everything builds on GitHub Actions. To cut a release, bump the version (`app.go` `appVersion`,
+`wails.json` `productVersion`) and push a tag:
 
 ```bash
-git tag v1.1.1 && git push origin v1.1.1
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
-Both workflows build and attach their files to the release for that tag.
+Both workflows build and attach their files to the release for that tag: the Windows workflow
+attaches `VeePeeEn-<ver>-setup.exe` (NSIS installer, `build/windows/installer/project.nsi`) and
+`VeePeeEn-win64.zip`; the Android workflow attaches the APKs.
+
+## Updates (Windows)
+
+Releases are mirrored to the private repo `mawrez/VeePeeEn-releases` (`latest.json` + files under
+`v<ver>/` + a GitHub release). The app checks `latest.json` through the GitHub API on startup and
+every 6 h (a few KB; Settings → Updates can turn it off), shows an **Update** pill when a newer
+version exists, and only after the user confirms downloads the setup.exe (through the VPN proxy
+when connected, resumable, SHA-256 verified), disconnects, runs it with `/S` and quits; the
+installer relaunches VeePeeEn.
+
+- Read access uses a fine-grained token (Contents: read, only `VeePeeEn-releases`) stored as the
+  Actions secret `UPDATE_TOKEN`; CI XOR-splits it into `-ldflags -X main.updTokA/updTokB`.
+  Builds without the secret have the updater disabled.
+- Publish after the tag's CI finished: `scripts/publish-release.sh 1.2.0`. The releases repo's
+  workflow (`releases-repo-template/.github/workflows/release.yml`) then creates release `v1.2.0`.
+
+Installer switches: `/S` silent, `/NORUN` don't start VeePeeEn after a silent install,
+`/D=<dir>` install folder (default `%LOCALAPPDATA%\Programs\VeePeeEn`).
 
 ## Disclaimer
 

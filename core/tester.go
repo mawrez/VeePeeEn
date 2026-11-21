@@ -14,7 +14,7 @@ import (
 )
 
 // SettingsVersion bumps when defaults change in a way old saved settings should pick up.
-const SettingsVersion = 3
+const SettingsVersion = 4
 
 // Settings are user-tunable knobs (persisted).
 type Settings struct {
@@ -39,9 +39,10 @@ type Settings struct {
 	TunnelDNS       bool   `json:"tunnelDns"` // in-app DNS: DoH through the tunnel (+ hijack in TUN)
 	RemoteDNS       string `json:"remoteDns"`
 	AutoConnect     bool   `json:"autoConnectAfterTest"`
-	IpapiIsKey      string `json:"ipapiIsKey"`    // optional free key: unlocks VPN/proxy/abuser flags
-	ProxyCheckKey   string `json:"proxyCheckKey"` // optional free key: raises the daily limit
-	Layout          string `json:"layout"`        // compact | full (last chosen UI layout)
+	IpapiIsKey      string `json:"ipapiIsKey"`      // optional free key: unlocks VPN/proxy/abuser flags
+	ProxyCheckKey   string `json:"proxyCheckKey"`   // optional free key: raises the daily limit
+	Layout          string `json:"layout"`          // compact | full (last chosen UI layout)
+	AutoUpdateCheck bool   `json:"autoUpdateCheck"` // check for app updates on startup + every 6h (never downloads)
 }
 
 // TestURLChoices are offered in the UI.
@@ -54,7 +55,7 @@ func DefaultSettings() Settings {
 		ParallelBatches: 2, Rounds: 2, TestURL: "https://www.gstatic.com/generate_204",
 		ConfirmURL: "https://cp.cloudflare.com/generate_204", MaxDeep: 60,
 		SpeedBytes: 512 * 1024, SpeedTimeoutSec: 8, FraudCheck: true, Port: 10809, Mode: "tun",
-		TunnelDNS: true, RemoteDNS: "1.1.1.1", Layout: "compact",
+		TunnelDNS: true, RemoteDNS: "1.1.1.1", Layout: "compact", AutoUpdateCheck: true,
 	}
 }
 
@@ -76,6 +77,10 @@ func (s *Settings) Migrate() {
 	if s.Ver < 3 {
 		// v3: deep check on the best 60, compact layout by default
 		s.MaxDeep, s.Layout = d.MaxDeep, d.Layout
+	}
+	if s.Ver < 4 {
+		// v4: in-app update check (on by default; only checks, never downloads on its own)
+		s.AutoUpdateCheck = d.AutoUpdateCheck
 	}
 	s.Ver = SettingsVersion
 }

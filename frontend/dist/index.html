@@ -12,7 +12,10 @@
   <section class="compact-view" id="compactView">
     <header class="cv-head">
       <div class="brand"><div class="logo small"><svg viewBox="0 0 32 32" width="22" height="22"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><path d="M16 2 4 7v8c0 7.2 5.1 13.4 12 15 6.9-1.6 12-7.8 12-15V7L16 2Z" fill="url(#lg2)"/><path d="m10.5 12 5.5 10 5.5-10" fill="none" stroke="#0b0d14" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="brand-name">VeePeeEn</div></div>
+      <div class="cv-head-right">
+      <button class="upd-pill hidden" id="cUpdPill" title="A new VeePeeEn version is available"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Update</span></button>
       <button class="icon-btn" id="toFull" title="Expand to the full dashboard"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
+      </div>
     </header>
     <div class="cv-power">
       <button class="power" id="cPower" title="Connect / disconnect">
@@ -40,6 +43,7 @@
       </div>
       <div><div class="brand-name">VeePeeEn</div><div class="brand-sub" id="brandSub">sing-box</div></div>
     </div>
+    <button class="upd-pill hidden" id="updPill" title="A new VeePeeEn version is available"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Update</span></button>
     <nav>
       <button class="nav active" data-page="servers"><svg viewBox="0 0 24 24"><path d="M4 5h16v5H4zM4 14h16v5H4z"/><circle cx="7.5" cy="7.5" r="1"/><circle cx="7.5" cy="16.5" r="1"/></svg><span>Servers</span><em id="navCount"></em></button>
       <button class="nav" data-page="subs"><svg viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/></svg><span>Subscriptions</span></button>
@@ -197,6 +201,9 @@
           <label class="check" title="ON: apps' DNS lookups are answered by VeePeeEn with DNS-over-HTTPS to the server below, carried THROUGH the proxy (no DNS leak, sites see the VPN's resolver). OFF: no DoH and nothing sent to a DNS server through the proxy; apps' lookups go to your normal system/ISP resolver directly. That leaks which sites you visit to your ISP and can return poisoned/filtered answers, but avoids a slow or broken DoH path. Proxy server domains are always resolved with system DNS either way."><input type="checkbox" data-s="tunnelDns" />Tunnel DNS (in-app DNS)</label>
           <label id="remoteDnsWrap">Remote DNS (DoH through the tunnel)<input data-s="remoteDns" /></label>
           <div class="hint" id="dnsHint"></div>
+          <h3>Updates</h3>
+          <label class="check" title="Asks the VeePeeEn releases repo for the newest version shortly after start and every 6 hours (a few KB). Nothing is downloaded until you press Update."><input type="checkbox" data-s="autoUpdateCheck" />Check for updates automatically</label>
+          <div class="upd-row"><button class="btn small" id="updCheckBtn" type="button">Check now</button><span class="hint" id="updStatus"></span></div>
         </div>
         <div class="set-card">
           <h3>Stage 1 · TCP pre-filter</h3>
@@ -256,6 +263,27 @@
       <button class="btn primary" id="drConnect">Connect</button>
     </div>
   </aside>
+  <!-- UPDATE DIALOG -->
+  <div class="modal-back hidden" id="updModal">
+    <div class="modal" role="dialog" aria-labelledby="updTitle">
+      <div class="modal-head">
+        <div><div class="dr-title" id="updTitle">Update available</div><div class="dr-sub" id="updMeta"></div></div>
+        <button class="icon-btn" id="updClose" title="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">What's new</div>
+        <div class="upd-notes" id="updNotes"></div>
+        <div class="upd-prog hidden" id="updProg"><div class="bar"><i id="updBar"></i></div><span id="updProgText"></span></div>
+        <div class="upd-err hidden" id="updErr"></div>
+        <div class="hint" id="updHint">Downloads through the VPN when connected, verifies the SHA-256, then disconnects, installs and restarts VeePeeEn.</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="updLater">Later</button>
+        <button class="btn danger hidden" id="updCancel">Cancel download</button>
+        <button class="btn primary" id="updGo">Download &amp; install</button>
+      </div>
+    </div>
+  </div>
   <div class="toast" id="toast"></div>
 </div>
 <script src="app.js"></script>

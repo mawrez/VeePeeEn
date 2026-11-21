@@ -22,8 +22,51 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content wails.json -Raw | ConvertFrom-Json).info.productVersion
+          $app = Select-String -Path app.go -Pattern 'const appVersion = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if ($v -ne $app) { throw "version mismatch: wails.json $v vs app.go $app" }
+          if ("${{ github.ref }}" -like "refs/tags/v*" -and "${{ github.ref_name }}" -ne "v$v") { throw "tag ${{ github.ref_name }} does not match version $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "VeePeeEn $v"
+
+      # The in-app updater reads the private releases repo with a read-only token from the
+      # UPDATE_TOKEN secret. It is XOR-split into two hex halves (never committed, never a plain
+      # string in the exe). Without the secret the build still works, with updates disabled.
+      - name: Update token (ldflags)
+        shell: pwsh
+        env:
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        run: |
+          $t = "$env:UPDATE_TOKEN".Trim()
+          if ($t) {
+            $tb = [Text.Encoding]::UTF8.GetBytes($t)
+            $kb = New-Object byte[] $tb.Length
+            [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($kb)
+            $a = (0..($tb.Length - 1) | ForEach-Object { ($tb[$_] -bxor $kb[$_]).ToString('x2') }) -join ''
+            $b = ($kb | ForEach-Object { $_.ToString('x2') }) -join ''
+            Write-Host "::add-mask::$a"
+            Write-Host "::add-mask::$b"
+            "UPD_LDFLAGS=-X main.updTokA=$a -X main.updTokB=$b" >> $env:GITHUB_ENV
+            Write-Host "update token: embedded"
+          } else {
+            Write-Host "::warning::UPDATE_TOKEN secret is not set - this build has the in-app updater disabled"
+          }
+
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $dir = "${env:ProgramFiles(x86)}\NSIS"
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue) -and !(Test-Path "$dir\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          if (Test-Path "$dir\makensis.exe") { $dir >> $env:GITHUB_PATH }
 
       - name: Download official sing-box
         shell: pwsh
@@ -40,20 +83,35 @@ jobs:
           $env:SINGBOX = "$PWD\sing-box.exe"
           go test ./core -v
 
-      - name: Build (wails)
-        run: wails build -platform windows/amd64 -clean -trimpath -ldflags "-s -w"
+      - name: Build (wails + NSIS installer)
+        shell: pwsh
+        run: wails build -platform windows/amd64 -clean -trimpath -nsis -ldflags "-s -w $env:UPD_LDFLAGS"
 
       - name: Fallback build (plain go) if wails failed
         if: failure()
         shell: pwsh
         run: |
+          $v = "${{ steps.ver.outputs.version }}"
           go install github.com/tc-hib/go-winres@latest
-          go-winres simply --icon build/appicon.png --manifest gui --admin --product-name VeePeeEn --product-version 1.1.1 --file-version 1.1.1
+          go-winres simply --icon build/appicon.png --manifest gui --admin --product-name VeePeeEn --product-version $v --file-version $v
           New-Item -ItemType Directory -Force build/bin | Out-Null
           $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-          go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/bin/VeePeeEn.exe .
+          go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui $env:UPD_LDFLAGS" -o build/bin/VeePeeEn.exe .
 
-      - name: Package
+      - name: Installer (makensis directly if wails did not produce it)
+        if: always()
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          if (!(Test-Path build/bin/VeePeeEn.exe)) { throw "no exe built" }
+          if (!(Test-Path "build/bin/VeePeeEn-$v-setup.exe")) {
+            makensis "-DARG_WAILS_AMD64_BINARY=$PWD\build\bin\VeePeeEn.exe" build\windows\installer\project.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          }
+          Copy-Item "build/bin/VeePeeEn-$v-setup.exe" -Destination .
+          Get-FileHash "VeePeeEn-$v-setup.exe" -Algorithm SHA256 | Format-List
+
+      - name: Package zip
         if: always()
         shell: pwsh
         run: |
@@ -66,10 +124,15 @@ jobs:
         if: always()
         with:
           name: VeePeeEn-win64
-          path: VeePeeEn-win64.zip
+          path: |
+            VeePeeEn-win64.zip
+            VeePeeEn-*-setup.exe
+          compression-level: 0
 
       - name: Attach to GitHub release (tag builds only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: VeePeeEn-win64.zip
+          files: |
+            VeePeeEn-win64.zip
+            VeePeeEn-${{ steps.ver.outputs.version }}-setup.exe
