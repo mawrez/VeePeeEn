@@ -10,6 +10,8 @@ ManifestDPIAware true
 ## - per-user install to %LOCALAPPDATA%\Programs\VeePeeEn, no UAC prompt for the installer itself
 ##   (VeePeeEn.exe still asks for admin when it starts, TUN mode needs it)
 ## - sing-box.exe (+ libcronet.dll when present) next to VeePeeEn.exe
+## - openvpn\ : official OpenVPN 2.6 (openvpn.exe, OpenSSL DLLs, tapctl.exe) + the signed tap-windows6
+##   and ovpn-dco driver packages, used by the OpenVPN section (drivers are installed on first connect)
 ## - Start Menu + Desktop shortcuts, uninstaller, Apps & features entry
 ## - upgrade in place: closes a running VeePeeEn first
 ## - silent: /S (the in-app updater runs "setup.exe /S /UPDATE"); after a silent install VeePeeEn is
@@ -34,7 +36,7 @@ ManifestDPIAware true
 !ifndef ARG_WAILS_AMD64_BINARY
   !define ARG_WAILS_AMD64_BINARY "..\..\bin\VeePeeEn.exe"
 !endif
-# sing-box.exe / libcronet.dll are downloaded by CI into the repo root
+# sing-box.exe / libcronet.dll and the openvpn\ folder are downloaded by CI into the repo root
 !ifndef SIDECAR_DIR
   !define SIDECAR_DIR "..\..\.."
 !endif
@@ -102,6 +104,16 @@ Function ${PFX}IsLocked
       FileClose $0
     ${EndIf}
   ${EndIf}
+  ${If} $R0 == 0
+  ${AndIf} ${FileExists} "$INSTDIR\openvpn\openvpn.exe"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\openvpn\openvpn.exe" a
+    ${If} ${Errors}
+      StrCpy $R0 1
+    ${Else}
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 !macroend
 !insertmacro DEFINE_ISLOCKED ""
@@ -140,7 +152,7 @@ Function ${PFX}CloseApp
 
   nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM ${PRODUCT_EXE}`
   Pop $0
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-Process sing-box -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-Process sing-box,openvpn -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
   Pop $0
   Sleep 1500
 
@@ -226,6 +238,15 @@ Section "VeePeeEn" SecMain
   !if /FileExists "${SIDECAR_DIR}\libcronet.dll"
     File "${SIDECAR_DIR}\libcronet.dll"
   !endif
+  # OpenVPN section: official openvpn.exe + DLLs + tapctl.exe + driver packages
+  !if /FileExists "${SIDECAR_DIR}\openvpn\openvpn.exe"
+    RMDir /r "$INSTDIR\openvpn"
+    SetOutPath "$INSTDIR\openvpn"
+    File /r "${SIDECAR_DIR}\openvpn\*.*"
+    SetOutPath "$INSTDIR"
+  !else
+    !warning "openvpn\openvpn.exe not found: the installer will not contain OpenVPN"
+  !endif
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -282,6 +303,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${PRODUCT_EXE}"
   Delete "$INSTDIR\sing-box.exe"
   Delete "$INSTDIR\libcronet.dll"
+  RMDir /r "$INSTDIR\openvpn"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

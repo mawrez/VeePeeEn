@@ -1,12 +1,14 @@
-VeePeeEn 1.2.0 - free v2ray subscription mass-tester + VPN (Windows x64)
-=======================================================================
+VeePeeEn 1.3.0 - free v2ray subscription mass-tester + VPN, with a separate OpenVPN section (Windows x64)
+=========================================================================================================
 
 WHAT'S IN THE ZIP
   VeePeeEn.exe     the app
   sing-box.exe     official SagerNet sing-box 1.14.4 (windows-amd64) - the proxy core
   libcronet.dll    shipped with the official sing-box release (only used by "naive" proxies)
+  openvpn\         official OpenVPN 2.6.23 (openvpn.exe, OpenSSL DLLs, tapctl.exe) plus the
+                   Microsoft-signed tap-windows6 9.27 and ovpn-dco driver packages (OpenVPN section)
   README.txt       this file
-Keep all files in the same folder.
+Keep all files (and the openvpn folder) in the same folder.
 
 INSTALLER (recommended)
   VeePeeEn-<version>-setup.exe installs to %LOCALAPPDATA%\Programs\VeePeeEn (no admin
@@ -88,6 +90,31 @@ SPEED TEST (never automatic)
   10). Runs 2 at a time; click the button again to cancel. A single server: "Test" in
   its Speed cell or "Test speed" in its details panel.
 
+OPENVPN (separate section)
+  Full dashboard: "OpenVPN" in the sidebar. Compact view: the "V2Ray / Xray | OpenVPN" switch
+  at the top. It has its own server list, sources, tester and connect button; only one
+  connection type is active at a time (connecting OpenVPN stops sing-box and restores the
+  system proxy, connecting a v2ray server stops OpenVPN).
+  Sources (Settings -> OpenVPN, each can be switched off; per-source success stats):
+    VPN Gate  official API www.vpngate.net/api/iphone (~1.3 MB). When it is blocked, the
+              hourly GitHub mirror GeorgeXie2333/vpngate-list-mirror (raw, then jsDelivr).
+              Shows country, operator and VPN Gate's own ping/speed/score/sessions.
+    VPNBook   10 servers x TCP 443/80 + UDP 53/25000. The rotating shared password is read
+              from vpnbook.com/freevpn/openvpn on every refresh (username "vpnbook").
+    Imported  "Import .ovpn" adds your own files (files referenced next to the .ovpn are
+              embedded). Profiles that need a login ask for it in their details panel.
+  Test all  downloads lists older than 30 min (Settings) and sends every server ONE small
+            OpenVPN handshake packet (P_CONTROL_HARD_RESET), 32 at a time, direct. TCP
+            servers are TCP-connected first. ~120 bytes per server; no speed tests.
+            "Handshake" = round trip from your PC. VG ping/speed are VPN Gate's numbers.
+  Connect   runs the bundled openvpn.exe (needs administrator). First connect installs the
+            signed tap-windows6 driver and creates a "VeePeeEn TAP" adapter. VPN Gate servers
+            use AES-128-CBC, so they always use TAP; Settings can use ovpn-dco (faster) for
+            servers with AES-GCM. Tunnel DNS on = DNS through the tunnel + block-outside-dns;
+            off = your system DNS. The card shows the exit IP; "Check clean" runs the
+            cleanliness check on it (on demand). Configs from the internet are sanitized:
+            script/plugin/management/log directives are removed.
+
 SUBSCRIPTION STATS
   After each full test the Subscriptions page shows, per subscription: links, parsed,
   TCP alive, working, success rate (working / parsed) and Clean/Medium/Dirty counts.
@@ -99,7 +126,9 @@ EXPORT
   (or Clean only) that you can import into v2rayN, Hiddify, NekoBox, v2rayNG...
 
 TROUBLESHOOTING
-  * Logs page shows tester and sing-box output.
+  * Logs page shows tester, sing-box and openvpn output.
+  * OpenVPN "could not create the network adapter": Windows blocked the driver install;
+    check Logs. The adapter can be removed later in Device Manager -> Network adapters.
   * "TUN mode needs administrator rights": run VeePeeEn.exe as administrator.
   * Testing while connected in TUN mode is fine: the tester's own traffic bypasses the tunnel.
   * Not supported (skipped and counted): xhttp/splithttp transport, VLESS "encryption"

@@ -362,3 +362,24 @@ td.mono { font-size: 12px; }
 .modal .hint { color: var(--dim); font-size: 11.5px; }
 .upd-row { display: flex; align-items: center; gap: 10px; }
 .upd-row .hint { margin-top: 0; }
+
+/* ---------- v1.3: OpenVPN section ---------- */
+#page-ovpn { overflow: hidden; }
+.cv-kind { align-self: stretch; display: grid; grid-template-columns: 1fr 1fr; }
+.cv-kind button { text-align: center; font-weight: 600; }
+.ov-chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 20px; background: #1e2433; color: #c9cfe0; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.ov-chip.mono { font-family: var(--mono); font-weight: 500; }
+.ov-chip.bad { background: rgba(239,68,68,.14); color: #fca5a5; }
+.ov-warn { font-size: 12px; color: #fbbf24; background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.3); border-radius: 10px; padding: 7px 10px; word-break: break-word; user-select: text; }
+#oBody tr.dead td { opacity: .55; }
+#oBody tr.dead:hover td, #oBody tr.sel td { opacity: 1; }
+.ov-set { grid-column: 1 / -1; }
+.ov-src-list { display: flex; flex-direction: column; gap: 8px; }
+.ov-src { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #121722; }
+.ov-src.off { opacity: .55; }
+.ov-src .hint { margin-top: 2px; }
+.ov-src .err { color: #f87171; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 680px; }
+.ov-set-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ov-auth { display: flex; flex-direction: column; gap: 8px; }
+.ov-auth .btn { align-self: flex-start; }
+@media (max-width: 1180px) { .ov-set-grid { grid-template-columns: 1fr 1fr; } #page-ovpn { overflow: auto; } }

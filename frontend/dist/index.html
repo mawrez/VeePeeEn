@@ -17,6 +17,10 @@
       <button class="icon-btn" id="toFull" title="Expand to the full dashboard"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
       </div>
     </header>
+    <div class="seg cv-kind" id="cKindSeg" title="Two separate sections: v2ray/xray subscriptions (sing-box) or free OpenVPN servers">
+      <button data-sec="xray">V2Ray / Xray</button>
+      <button data-sec="openvpn">OpenVPN</button>
+    </div>
     <div class="cv-power">
       <button class="power" id="cPower" title="Connect / disconnect">
         <svg class="ring" viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="54"/><circle class="ring-fg" cx="60" cy="60" r="54"/></svg>
@@ -46,6 +50,7 @@
     <button class="upd-pill hidden" id="updPill" title="A new VeePeeEn version is available"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Update</span></button>
     <nav>
       <button class="nav active" data-page="servers"><svg viewBox="0 0 24 24"><path d="M4 5h16v5H4zM4 14h16v5H4z"/><circle cx="7.5" cy="7.5" r="1"/><circle cx="7.5" cy="16.5" r="1"/></svg><span>Servers</span><em id="navCount"></em></button>
+      <button class="nav" data-page="ovpn"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.3"/></svg><span>OpenVPN</span><em id="navOCount"></em></button>
       <button class="nav" data-page="subs"><svg viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/></svg><span>Subscriptions</span></button>
       <button class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>Settings</span></button>
       <button class="nav" data-page="logs"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span>Logs</span></button>
@@ -169,6 +174,85 @@
       </div>
     </section>
 
+
+    <!-- OPENVPN (separate from the v2ray/xray servers) -->
+    <section class="page" id="page-ovpn">
+      <div class="hero">
+        <div class="connect-card">
+          <button class="power" id="oPower" title="Connect / disconnect OpenVPN">
+            <svg class="ring" viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="54"/><circle class="ring-fg" cx="60" cy="60" r="54"/></svg>
+            <svg class="power-icon" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+          </button>
+          <div class="conn-info">
+            <div class="conn-state" id="oState">Disconnected</div>
+            <div class="conn-server" id="oServer">Pick an OpenVPN server or let Auto choose the fastest</div>
+            <div class="conn-meta" id="oMeta"></div>
+          </div>
+          <div class="traffic">
+            <div><span class="arrow up">↑</span><b id="oUpRate">0 B/s</b><small id="oUpTotal">0 B</small></div>
+            <div><span class="arrow down">↓</span><b id="oDownRate">0 B/s</b><small id="oDownTotal">0 B</small></div>
+            <div><span class="arrow ping">◷</span><b id="oExit">—</b><small id="oSince">exit IP</small></div>
+          </div>
+        </div>
+        <div class="test-card">
+          <div class="test-head">
+            <div>
+              <div class="card-title">OpenVPN tester</div>
+              <div class="card-sub" id="oSummary">Downloads the free server lists and sends each server one tiny OpenVPN handshake. No speed tests.</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn primary" id="oTestBtn"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg>Test all</button>
+              <button class="btn danger hidden" id="oCancelBtn"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Cancel</button>
+              <button class="btn" id="oRetestBtn" title="Probe the servers in the list again without downloading the lists">Re-test list</button>
+            </div>
+          </div>
+          <div class="stages">
+            <div class="stage" data-ostage="fetch"><div class="st-top"><span class="st-name">Fetch lists</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+            <div class="stage" data-ostage="probe"><div class="st-top"><span class="st-name">Handshake probe</span><span class="st-count">—</span></div><div class="bar"><i></i></div></div>
+          </div>
+          <div class="best-src" id="oSources"></div>
+          <div class="ov-warn hidden" id="oWarn"></div>
+          <div class="data-used" id="oDataUsed"></div>
+        </div>
+      </div>
+      <div class="table-card">
+        <div class="table-tools">
+          <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="oFilter" placeholder="Filter by name, country, operator, port…" /></div>
+          <div class="chips" id="oChips">
+            <button class="chip on" data-f="all">All</button>
+            <button class="chip" data-f="ok">Working</button>
+            <button class="chip" data-f="udp">UDP</button>
+            <button class="chip" data-f="tcp">TCP</button>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn" id="oImportBtn" title="Add your own .ovpn files"><svg viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></svg>Import .ovpn</button>
+          <button class="btn" id="oAutoBtn" title="Lowest handshake time among working servers"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>Auto: connect fastest</button>
+        </div>
+        <div class="table-wrap">
+          <table id="oTbl">
+            <thead><tr>
+              <th data-ok="name">Server</th>
+              <th data-ok="cc">Country</th>
+              <th data-ok="proto">Protocol</th>
+              <th data-ok="rtt" class="num sorted asc" title="OpenVPN handshake round trip measured from your PC (one small packet each way)">Handshake</th>
+              <th data-ok="upPing" class="num" title="Ping reported by VPN Gate (measured by them, not from your PC)">VG ping</th>
+              <th data-ok="upSpeed" class="num" title="Line speed reported by VPN Gate">VG speed</th>
+              <th data-ok="upSessions" class="num" title="Users connected right now (VPN Gate)">Sessions</th>
+              <th data-ok="upScore" class="num" title="VPN Gate score">Score</th>
+              <th data-ok="operator">Operator</th>
+              <th></th>
+            </tr></thead>
+            <tbody id="oBody"></tbody>
+          </table>
+          <div class="empty" id="oEmpty">
+            <div class="empty-icon">🔐</div>
+            <div class="empty-title">No OpenVPN servers yet</div>
+            <div class="empty-sub">Press <b>Test all</b> to download VPN Gate + VPNBook and probe them, or import your own .ovpn.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- SUBSCRIPTIONS -->
     <section class="page" id="page-subs">
       <header class="page-head">
@@ -236,6 +320,19 @@
           <label>ipapi.is API key (free; unlocks VPN/abuser flags)<input data-s="ipapiIsKey" placeholder="optional" /></label>
           <label>proxycheck.io API key (free; higher limit)<input data-s="proxyCheckKey" placeholder="optional" /></label>
         </div>
+        <div class="set-card ov-set">
+          <h3>OpenVPN (separate section)</h3>
+          <div class="hint">Sources for the OpenVPN tab. Connecting OpenVPN disconnects v2ray/xray and the other way round. The Tunnel DNS switch above also applies: on = DNS through the tunnel + block-outside-dns, off = your system DNS.</div>
+          <div class="ov-src-list" id="ovSrcList"></div>
+          <div class="ov-set-grid">
+            <label title="tap-windows6 works with every server (VPN Gate needs it: AES-128-CBC). ovpn-dco is OpenVPN's faster kernel driver but only for servers with AES-GCM / ChaCha20 (e.g. VPNBook); others fall back to TAP automatically.">Driver<select data-s="ovpnDriver"><option value="auto">tap-windows6 (works everywhere)</option><option value="dco">ovpn-dco when possible (faster)</option></select></label>
+            <label>Handshake timeout (ms)<input type="number" data-s="ovpnTimeoutMs" min="500" max="20000" /></label>
+            <label>Probes in flight<input type="number" data-s="ovpnConcurrency" min="1" max="256" /></label>
+            <label title="“Test all” re-downloads a list only when it is older than this (VPN Gate is ~1.3 MB). “Refresh lists” always downloads.">Re-download lists after (min)<input type="number" data-s="ovpnMaxAgeMin" min="1" max="1440" /></label>
+          </div>
+          <label class="check" title="Adds tls-cipher DEFAULT:@SECLEVEL=0 for VPN Gate / CBC servers, whose certificates are too old for OpenSSL 3's defaults."><input type="checkbox" data-s="ovpnLegacyTls" />Allow legacy TLS for old servers (VPN Gate)</label>
+          <div class="upd-row"><button class="btn small" id="ovRefreshBtn" type="button">Refresh lists now</button><span class="hint" id="ovInfo"></span></div>
+        </div>
       </div>
       <div class="about" id="about"></div>
     </section>
@@ -261,6 +358,19 @@
       <button class="btn" id="drSpeed" title="Download a short sample through this server">Test speed</button>
       <button class="btn" id="drCopy">Copy link</button>
       <button class="btn primary" id="drConnect">Connect</button>
+    </div>
+  </aside>
+  <!-- OPENVPN DRAWER -->
+  <aside class="drawer" id="oDrawer">
+    <div class="drawer-head">
+      <div><div class="dr-title" id="oDrTitle"></div><div class="dr-sub" id="oDrSub"></div></div>
+      <button class="icon-btn" id="oDrClose">✕</button>
+    </div>
+    <div class="drawer-body" id="oDrBody"></div>
+    <div class="drawer-foot">
+      <button class="btn hidden" id="oDrRemove">Remove</button>
+      <button class="btn" id="oDrProbe">Probe again</button>
+      <button class="btn primary" id="oDrConnect">Connect</button>
     </div>
   </aside>
   <!-- UPDATE DIALOG -->

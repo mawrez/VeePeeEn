@@ -107,9 +107,11 @@ function renderConn() {
   const mode = (c.mode || S.settings.mode) === "proxy" ? "Proxy" : "TUN";
   $("#ssSub").textContent = st === "connected" ? `${mode} · 127.0.0.1:${port}` : `127.0.0.1:${port}`;
   $$("#tbody tr").forEach((tr) => tr.classList.toggle("live", st === "connected" && tr.dataset.id === c.serverId));
+  renderSideStatus();
   renderCompactConn();
 }
 function renderCompactConn() {
+  if (S.section === "openvpn") return renderCompactOvpnConn();
   const c = S.conn || {};
   const st = c.state || "disconnected";
   $("#cPower").className = "power " + st;
@@ -120,6 +122,7 @@ function renderCompactConn() {
   srv.classList.toggle("err", st === "error");
   if (st === "error") srv.textContent = c.error || "Unknown error";
   else if (c.serverName) srv.innerHTML = `${c.cc ? `<span class="flag">${flag(c.cc)}</span>` : ""}${esc(c.serverName)}`;
+  else if (oActive()) srv.textContent = "OpenVPN is connected — connecting here switches to V2Ray/Xray";
   else srv.textContent = S.results.size ? "Tap to connect the best server, or pick one below" : "Run a test to find working servers";
   const r = c.serverId ? S.results.get(c.serverId) : null;
   const lat = st === "connected" && c.latency ? c.latency : r?.delay;
@@ -128,6 +131,28 @@ function renderCompactConn() {
   $("#cClean").innerHTML = r && r.clean >= 0 ? `<span class="score ${r.cleanLabel}">${r.clean} · ${r.cleanLabel}</span>` : "";
   $("#cRate").textContent = st === "connected" ? `↓ ${fmtBytes(c.down)}/s` : "";
   $$("#cList .cv-item").forEach((el) => el.classList.toggle("live", st === "connected" && el.dataset.id === c.serverId));
+}
+function renderCompactOvpnConn() {
+  const c = O.conn || {};
+  const st = c.state || "disconnected";
+  $("#cPower").className = "power " + st;
+  const label = { disconnected: "Disconnected", connecting: "Connecting…", connected: "Connected", error: "Connection failed" }[st] || st;
+  const cs = $("#cState");
+  cs.textContent = label + (st === "connecting" && c.stage ? ` · ${c.stage.toLowerCase()}` : ""); cs.className = "conn-state " + st;
+  const srv = $("#cServer");
+  srv.classList.toggle("err", st === "error");
+  if (st === "error") srv.textContent = c.error || "Unknown error";
+  else if (c.name) srv.innerHTML = `${c.cc ? `<span class="flag">${flag(c.cc)}</span>` : ""}${esc(c.name)}`;
+  else if (!O.available) srv.textContent = O.message || "OpenVPN is not installed";
+  else if (S.conn.state === "connected" || S.conn.state === "connecting") srv.textContent = "V2Ray/Xray is connected — connecting here switches to OpenVPN";
+  else srv.textContent = O.profiles.size ? "Tap to connect the fastest server, or pick one below" : "Run a test to find working OpenVPN servers";
+  const p = c.profileId ? O.profiles.get(c.profileId) : null;
+  $("#cLat").textContent = p && p.rtt ? `${p.rtt} ms` : "— ms";
+  $("#cLat").title = "OpenVPN handshake time from your PC";
+  $("#cClean").innerHTML = st === "connected" && c.cleanLabel && c.clean >= 0 ? `<span class="score ${esc(c.cleanLabel)}">${c.clean} · ${esc(c.cleanLabel)}</span>`
+    : st === "connected" && c.exitIp ? `<span class="chip-lat" title="exit IP">${c.exitCc ? `<span class="flag">${flag(c.exitCc)}</span>` : ""}${esc(c.exitIp)}</span>` : "";
+  $("#cRate").textContent = st === "connected" ? `↓ ${fmtBytes(c.down)}/s` : "";
+  $$("#cList .cv-item").forEach((el) => el.classList.toggle("live", st === "connected" && el.dataset.oid === c.profileId));
 }
 const labelRank = (r) => ({ Clean: 0, Medium: 1, Dirty: 3 }[r.cleanLabel] ?? 2);
 // The compact list mirrors the full view exactly: same sort column, direction and filters,
@@ -148,6 +173,7 @@ function renderCompactList() {
   cListQueued = true;
   requestAnimationFrame(() => {
     cListQueued = false;
+    if (S.section === "openvpn") return renderCompactOvpnList();
     const live = S.conn.state === "connected" ? S.conn.serverId : null;
     const rows = bestList();
     renderCompactHead();
@@ -161,11 +187,34 @@ function renderCompactList() {
       : `<div class="cv-empty">${S.testing ? "Testing… working servers appear here" : "No tested servers yet. Press “Test all”."}</div>`;
   });
 }
+function renderCompactOvpnList() {
+  const live = O.conn.state === "connected" ? O.conn.profileId : null;
+  const rows = oBestList();
+  const filtered = O.filter.trim() || O.chip !== "all";
+  $("#cListTitle").textContent = `Fastest OpenVPN · by ${oSortName[O.sortKey] || O.sortKey}${O.sortDir === -1 ? " (reversed)" : ""}${filtered ? " · filtered" : ""}`;
+  $("#cList").innerHTML = rows.length ? rows.map((p) => `
+      <button class="cv-item ${p.id === live ? "live" : ""}" data-oid="${p.id}" title="${esc(p.name)} — click to connect">
+        <span class="flag">${flag(p.cc) || "·"}</span>
+        <span class="nm">${esc(p.name)}<small>${esc(srcName(p.source))} · ${esc(p.proto.toUpperCase())} ${p.port}${p.operator && p.source === "vpngate" ? " · " + esc(p.operator) : ""}</small></span>
+        <span class="lat ${latClass(p.rtt)}">${p.rtt} ms</span>
+        <span class="score Unknown">${esc(p.cc || "—")}</span>
+      </button>`).join("")
+    : `<div class="cv-empty">${O.testing ? "Probing… servers that answer appear here" : O.profiles.size ? "No server answered yet. Press “Test all”." : "No OpenVPN servers yet. Press “Test all”."}</div>`;
+}
 $("#cList").addEventListener("click", (e) => {
   const it = e.target.closest(".cv-item");
-  if (it) { S.selected = it.dataset.id; call("Connect", it.dataset.id); }
+  if (!it) return;
+  if (it.dataset.oid) { O.selected = it.dataset.oid; ovConnect(it.dataset.oid); return; }
+  S.selected = it.dataset.id; call("Connect", it.dataset.id);
 });
 $("#cPower").addEventListener("click", () => {
+  if (S.section === "openvpn") {
+    if (oActive()) return call("DisconnectOvpn");
+    if (O.selected && O.profiles.has(O.selected)) return ovConnect(O.selected);
+    const top = oBestList(1)[0];
+    if (top) { O.selected = top.id; return ovConnect(top.id); }
+    return toast(O.profiles.size ? "No OpenVPN server answered yet — press Test all" : "No OpenVPN servers yet — press Test all", true);
+  }
   const st = S.conn.state;
   if (st !== "connected" && st !== "connecting" && !(S.selected && S.results.has(S.selected))) {
     const top = bestList(1)[0];
@@ -173,9 +222,13 @@ $("#cPower").addEventListener("click", () => {
   }
   $("#powerBtn").click();
 });
-$("#cTest").addEventListener("click", () => (S.testing ? call("CancelTest") : $("#testBtn").click()));
+$("#cTest").addEventListener("click", () => {
+  if (S.section === "openvpn") return O.testing ? call("CancelOvpnTest") : ovStartTest(false);
+  return S.testing ? call("CancelTest") : $("#testBtn").click();
+});
 function applyLayout(layout) {
   document.body.classList.toggle("compact", layout !== "full");
+  if (layout === "full") showPage(S.section === "openvpn" ? "ovpn" : "servers");
   if (layout !== "full") { renderCompactList(); renderCompactConn(); }
 }
 async function setLayout(layout) {
@@ -189,7 +242,7 @@ function uptime(since) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
 }
-setInterval(() => { if (S.conn.state === "connected") renderConn(); }, 1000);
+setInterval(() => { if (S.conn.state === "connected") renderConn(); if (O.conn.state === "connected") renderOvpnConn(); }, 1000);
 
 $("#powerBtn").addEventListener("click", async () => {
   const st = S.conn.state;
@@ -274,14 +327,14 @@ const stageLabel = { fetch: "Fetching subscriptions", tcp: "Stage 1 · TCP", rea
 function renderCompactProgress(p) {
   if (!p || !stageLabel[p.stage]) return;
   S.lastProgress = p;
+  if (S.section === "openvpn") return;
   const pct = p.total ? Math.min(100, (p.done / p.total) * 100) : 100;
   $("#cBar").style.width = pct.toFixed(1) + "%";
   $("#cProgText").textContent = `${stageLabel[p.stage]} · ${p.done}/${p.total}${p.stage === "real" ? ` · ${p.alive} working` : ""}${p.bytes ? ` · ~${fmtBytes(p.bytes)}` : ""}`;
 }
 function setTesting(on) {
   S.testing = on;
-  $("#cProgress").classList.toggle("hidden", !on);
-  $("#cTest").textContent = on ? "Cancel test" : "Test all";
+  renderCompactProgressAll();
   $("#testBtn").classList.toggle("hidden", on);
   $("#cancelBtn").classList.toggle("hidden", !on);
   $("#retestBtn").disabled = on;
@@ -453,6 +506,7 @@ $("#tbody").addEventListener("dblclick", (e) => {
 function openDrawer(id) {
   const r = S.results.get(id);
   if (!r) return;
+  closeOvpnDrawer();
   $("#drawer").classList.add("open");
   const sb = $("#drSpeed");
   sb.disabled = S.speedBusy.has(id) || !!S.speedRun?.running;
@@ -693,6 +747,399 @@ $("#updCheckBtn").addEventListener("click", async () => {
   if (S.upd.available) toast(`VeePeeEn ${S.upd.version} is available`);
 });
 
+// ---------- OpenVPN section (separate list, sources, tester and connection) ----------
+// Only one connection type is active at a time; the backend stops the other one on connect.
+const O = {
+  profiles: new Map(), sources: [], conn: { state: "disconnected" }, testing: false,
+  sortKey: "rtt", sortDir: 1, filter: "", chip: "all", selected: null, newIds: new Set(),
+  available: true, message: "", version: "", admin: true, runBytes: 0, runFinal: false, lastProgress: null,
+};
+S.section = "xray";
+const oActive = () => ["connected", "connecting"].includes(O.conn.state);
+const fmtMbit = (bps) => (bps ? (bps >= 1e7 ? (bps / 1e6).toFixed(0) : (bps / 1e6).toFixed(1)) + " Mb/s" : "");
+const srcName = (id) => ({ vpngate: "VPN Gate", vpnbook: "VPNBook", imported: "Imported" }[id] || id);
+const oSortVal = (p, k) => {
+  switch (k) {
+    case "rtt": return p.ok ? p.rtt : p.tested ? 1e9 : 2e9;
+    case "upPing": return p.upPing || 1e9;
+    case "upSpeed": return p.upSpeed ? -p.upSpeed : 1e18;
+    case "upSessions": return p.upSessions ? -p.upSessions : 1e9;
+    case "upScore": return p.upScore ? -p.upScore : 1e18;
+    case "name": return (p.name || "").toLowerCase();
+    case "cc": return p.cc || "~";
+    case "proto": return p.proto + ":" + String(p.port).padStart(5, "0");
+    case "operator": return (p.operator || "~").toLowerCase();
+    default: return p[k] ?? "";
+  }
+};
+// Shared by the full table and the compact list (same sort column, direction and filters).
+function oVisibleRows() {
+  const f = O.filter.trim().toLowerCase();
+  let rows = [...O.profiles.values()];
+  if (O.chip === "ok") rows = rows.filter((p) => p.ok);
+  else if (O.chip === "udp" || O.chip === "tcp") rows = rows.filter((p) => p.proto === O.chip);
+  if (f) rows = rows.filter((p) => [p.name, p.cc, p.country, p.operator, p.host, p.ip, p.proto, String(p.port), srcName(p.source), p.cipher].join(" ").toLowerCase().includes(f));
+  const k = O.sortKey, d = O.sortDir;
+  rows.sort((a, b) => { const x = oSortVal(a, k), y = oSortVal(b, k); return (x < y ? -1 : x > y ? 1 : 0) * d || (oSortVal(a, "rtt") - oSortVal(b, "rtt")); });
+  return rows;
+}
+const oBestList = (n = 15) => oVisibleRows().filter((p) => p.ok).slice(0, n);
+const oSortName = { rtt: "handshake", upPing: "VG ping", upSpeed: "VG speed", upSessions: "sessions", upScore: "score", name: "name", cc: "country", proto: "protocol", operator: "operator" };
+
+function setSection(sec, persist = true) {
+  S.section = sec === "openvpn" ? "openvpn" : "xray";
+  $$("#cKindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.sec === S.section));
+  $("#cModeSeg").classList.toggle("hidden", S.section === "openvpn");
+  renderCompactList(); renderCompactConn(); renderCompactProgressAll();
+  if (persist) API.SetSection(S.section).then((s) => { if (s) S.settings = s; }).catch(() => {});
+}
+function showPage(page) {
+  $$(".nav").forEach((x) => x.classList.toggle("active", x.dataset.page === page));
+  $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
+}
+$$("#cKindSeg button").forEach((b) => b.addEventListener("click", () => {
+  setSection(b.dataset.sec);
+  showPage(S.section === "openvpn" ? "ovpn" : "servers");
+}));
+$$('.nav[data-page="servers"], .nav[data-page="ovpn"]').forEach((b) => b.addEventListener("click", () => setSection(b.dataset.page === "ovpn" ? "openvpn" : "xray")));
+
+function renderCompactProgressAll() {
+  const ov = S.section === "openvpn";
+  const on = ov ? O.testing : S.testing;
+  $("#cProgress").classList.toggle("hidden", !on);
+  $("#cTest").textContent = on ? "Cancel test" : "Test all";
+  const p = ov ? O.lastProgress : S.lastProgress;
+  if (!on || !p) return;
+  if (ov) {
+    const pct = p.total ? Math.min(100, (p.done / p.total) * 100) : 100;
+    $("#cBar").style.width = pct.toFixed(1) + "%";
+    $("#cProgText").textContent = p.stage === "fetch" ? `Fetching lists · ${p.done}/${p.total}` : `Handshake probe · ${p.done}/${p.total} · ${p.ok || 0} answer${p.bytes ? ` · ~${fmtBytes(p.bytes)}` : ""}`;
+  } else renderCompactProgress(p);
+}
+
+// ----- connection card -----
+function renderOvpnConn() {
+  const c = O.conn || {};
+  const st = c.state || "disconnected";
+  $("#oPower").className = "power " + st;
+  const label = { disconnected: "Disconnected", connecting: "Connecting…", connected: "Connected", error: "Connection failed" }[st] || st;
+  $("#oState").textContent = label + (st === "connecting" && c.stage ? ` · ${c.stage.toLowerCase()}` : "");
+  $("#oState").className = "conn-state " + st;
+  const srv = $("#oServer");
+  srv.classList.toggle("err", st === "error");
+  if (st === "error") srv.textContent = c.error || "Unknown error";
+  else if (c.name) srv.innerHTML = `${c.cc ? `<span class="flag">${flag(c.cc)}</span>` : ""}${esc(c.name)} <span class="cc">· ${esc((c.proto || "").toUpperCase())} ${c.port || ""}</span>`;
+  else srv.textContent = O.profiles.size ? "Pick an OpenVPN server or let Auto choose the fastest" : "Press Test all to load and probe free OpenVPN servers";
+  const meta = [];
+  if (!O.available) meta.push(`<span class="ov-chip bad">${esc(O.message || "OpenVPN is not installed")}</span>`);
+  else if (!O.admin) meta.push(`<span class="ov-chip bad">Needs administrator rights</span><button class="btn small" id="oAdminBtn">Restart as administrator</button>`);
+  if (st === "connected" || st === "connecting") {
+    if (c.driver) meta.push(`<span class="ov-chip" title="${esc(c.adapter || "")}">${esc(c.driver)}</span>`);
+    if (c.localIp) meta.push(`<span class="ov-chip mono" title="tunnel address">${esc(c.localIp)}</span>`);
+    meta.push(`<span class="ov-chip">${c.tunnelDns ? "tunnel DNS" : "system DNS"}</span>`);
+  }
+  if (st === "connected") {
+    if (c.clean >= 0 && c.cleanLabel) meta.push(`<span class="score ${esc(c.cleanLabel)}" title="${esc(c.exitIp || "")}">${c.clean} · ${esc(c.cleanLabel)}</span>`);
+    meta.push(`<button class="btn small" id="oCleanBtn" ${c.checking ? "disabled" : ""} title="Ask ip-api.com, ipapi.is and proxycheck.io about the exit IP (~10 KB)">${c.checking ? "Checking…" : c.fraud ? "Re-check clean" : "Check clean"}</button>`);
+  }
+  $("#oMeta").innerHTML = meta.join("");
+  $("#oUpRate").textContent = fmtBytes(c.up) + "/s";
+  $("#oDownRate").textContent = fmtBytes(c.down) + "/s";
+  $("#oUpTotal").textContent = fmtBytes(c.totalUp);
+  $("#oDownTotal").textContent = fmtBytes(c.totalDown);
+  $("#oExit").innerHTML = c.exitIp ? `${c.exitCc ? `<span class="flag">${flag(c.exitCc)}</span>` : ""}${esc(c.exitIp)}` : "—";
+  $("#oSince").textContent = st === "connected" && c.since ? "up " + uptime(c.since) : "exit IP";
+  $$("#oBody tr").forEach((tr) => tr.classList.toggle("live", st === "connected" && tr.dataset.id === c.profileId));
+  renderSideStatus();
+  renderCompactConn();
+}
+$("#oMeta").addEventListener("click", async (e) => {
+  if (e.target.id === "oCleanBtn") { try { await call("CheckOvpnExit"); } catch {} }
+  if (e.target.id === "oAdminBtn") { try { await call("RestartAsAdmin"); } catch {} }
+});
+function renderSideStatus() {
+  const xray = ["connected", "connecting"].includes(S.conn.state);
+  if (!oActive() && !(O.conn.state === "error" && !xray)) return; // the xray renderer owns it
+  const c = O.conn;
+  const st = c.state;
+  $("#sideStatus").className = "side-status " + st;
+  $("#ssTitle").textContent = { connected: "OpenVPN connected", connecting: "OpenVPN connecting…", error: "OpenVPN failed" }[st] || st;
+  $("#ssSub").textContent = st === "connected" ? (c.exitIp || c.localIp || c.name || "") : c.name || "";
+}
+$("#oPower").addEventListener("click", async () => {
+  if (oActive()) return call("DisconnectOvpn");
+  if (O.selected && O.profiles.has(O.selected)) return ovConnect(O.selected);
+  try { const id = await call("ConnectBestOvpn"); O.selected = id; renderOvpnTable(); } catch {}
+});
+$("#oAutoBtn").addEventListener("click", async () => {
+  try {
+    const id = await call("ConnectBestOvpn");
+    O.selected = id; renderOvpnTable();
+    const p = O.profiles.get(id);
+    if (p) toast(`Connecting to the fastest OpenVPN server: ${p.name}`);
+  } catch {}
+});
+async function ovConnect(id) {
+  const p = O.profiles.get(id);
+  if (p && p.needsAuth && !p.hasCreds) { O.selected = id; openOvpnDrawer(id); return toast("This server needs a username and password", true); }
+  if (S.conn.state === "connected" || S.conn.state === "connecting") toast("Switching to OpenVPN: the v2ray/xray connection is stopped");
+  try { await call("ConnectOvpn", id); } catch {}
+}
+
+// ----- tester -----
+function ovResetStages() {
+  $$("[data-ostage]").forEach((el) => { el.className = "stage"; $("i", el).style.width = "0%"; $(".st-count", el).textContent = "—"; });
+  O.runBytes = 0; O.runFinal = false; renderOvpnData();
+}
+function renderOvpnData() {
+  $("#oDataUsed").innerHTML = O.runBytes ? `${O.runFinal ? "This run used" : "Data used so far"} <b>~${fmtBytes(O.runBytes)}</b>` : "";
+}
+function onOvpnProgress(p) {
+  O.lastProgress = p;
+  if (p.bytes) { O.runBytes = p.bytes; renderOvpnData(); }
+  const el = $(`[data-ostage="${p.stage}"]`);
+  if (el) {
+    if (p.stage === "probe") { const f = $('[data-ostage="fetch"]'); if (!f.classList.contains("done")) { f.classList.add("done"); $("i", f).style.width = "100%"; } }
+    const pct = p.total ? Math.min(100, (p.done / p.total) * 100) : 100;
+    $("i", el).style.width = pct.toFixed(1) + "%";
+    const fin = !p.total || p.done >= p.total;
+    el.classList.toggle("active", !fin && O.testing);
+    el.classList.toggle("done", fin);
+    $(".st-count", el).textContent = p.stage === "fetch" ? `${p.done}/${p.total} lists` : `${p.done}/${p.total} · ${p.ok || 0} answered${p.elapsed && !fin ? ` · ${p.elapsed.toFixed(0)}s` : ""}`;
+  }
+  if (S.section === "openvpn") renderCompactProgressAll();
+}
+function setOvpnTesting(on) {
+  O.testing = on;
+  $("#oTestBtn").classList.toggle("hidden", on);
+  $("#oCancelBtn").classList.toggle("hidden", !on);
+  $("#oRetestBtn").disabled = on;
+  if (!on) $$("[data-ostage].active").forEach((s) => s.classList.remove("active"));
+  renderCompactProgressAll(); renderCompactList();
+}
+async function ovStartTest(retest = false) {
+  if (retest && !O.profiles.size) return toast("Nothing to re-test yet — run Test all first", true);
+  ovResetStages();
+  if (retest) $('[data-ostage="fetch"] .st-count').textContent = "skipped";
+  $("#oSummary").textContent = retest ? "Probing the current list…" : "Fetching the server lists…";
+  setOvpnTesting(true);
+  try { await call(retest ? "RetestOvpn" : "StartOvpnTest", ...(retest ? [] : [false])); } catch { setOvpnTesting(false); }
+}
+$("#oTestBtn").addEventListener("click", () => ovStartTest(false));
+$("#oRetestBtn").addEventListener("click", () => ovStartTest(true));
+$("#oCancelBtn").addEventListener("click", () => call("CancelOvpnTest"));
+$("#oImportBtn").addEventListener("click", async () => {
+  try {
+    const n = await call("ImportOvpnFiles");
+    if (n) { await reloadOvpn(); toast(`Imported ${n} OpenVPN profile${n > 1 ? "s" : ""} — press Re-test list to probe them`); }
+  } catch {}
+});
+
+// ----- table -----
+let oQueued = false;
+function renderOvpnTable() {
+  if (oQueued) return;
+  oQueued = true;
+  requestAnimationFrame(() => { oQueued = false; doRenderOvpnTable(); });
+}
+function oRttCell(p) {
+  if (O.testing && !p.tested) return `<span class="spin"></span>`;
+  if (p.ok) return `<span class="lat ${latClass(p.rtt)}">${p.rtt} ms</span>`;
+  if (p.tested) return `<span class="cc" title="${esc(p.err || "")}">${esc(shortOErr(p.err))}</span>`;
+  return `<span class="cc">—</span>`;
+}
+const shortOErr = (e) => !e ? "failed" : e.includes("timeout") ? "timeout" : e.includes("refused") ? "refused" : e.startsWith("tcp:") ? "no TCP" : e.includes("no OpenVPN answer") ? "no answer" : "failed";
+function doRenderOvpnTable() {
+  const rows = oVisibleRows();
+  const live = O.conn.state === "connected" ? O.conn.profileId : null;
+  $("#oBody").innerHTML = rows.map((p) => {
+    const cls = [p.id === O.selected ? "sel" : "", p.id === live ? "live" : "", O.newIds.has(p.id) ? "new" : "", p.tested && !p.ok ? "dead" : ""].join(" ");
+    return `<tr data-id="${p.id}" class="${cls}">
+      <td class="name" title="${esc(p.name)}">${esc(p.name)}<small class="srcname">${esc(srcName(p.source))}${p.needsAuth && !p.hasCreds ? " · needs login" : ""}</small></td>
+      <td>${p.cc ? `<span class="flag">${flag(p.cc)}</span><span class="cc">${esc(p.cc)}</span>` : `<span class="cc">—</span>`}</td>
+      <td><span class="proto ${p.proto === "udp" ? "tuic" : "vmess"}">${esc(p.proto)}<small>${p.port}</small></span></td>
+      <td class="num">${oRttCell(p)}</td>
+      <td class="num"><span class="cold">${p.upPing ? p.upPing + " ms" : "—"}</span></td>
+      <td class="num"><span class="cold">${fmtMbit(p.upSpeed) || "—"}</span></td>
+      <td class="num"><span class="cold">${p.upSessions || (p.source === "vpngate" ? 0 : "—")}</span></td>
+      <td class="num"><span class="cold">${p.upScore ? (p.upScore / 1000).toFixed(0) + "k" : "—"}</span></td>
+      <td class="isp" title="${esc(p.operator || "")}">${esc(p.operator || "")}</td>
+      <td class="num"><button class="row-connect" data-act="connect">Connect</button></td>
+    </tr>`;
+  }).join("");
+  O.newIds.clear();
+  $("#oEmpty").classList.toggle("hidden", O.profiles.size > 0);
+  const okN = [...O.profiles.values()].filter((p) => p.ok).length;
+  $("#navOCount").textContent = O.profiles.size ? (okN ? okN : O.profiles.size) : "";
+  $$("#oTbl thead th[data-ok]").forEach((th) => {
+    th.classList.toggle("sorted", th.dataset.ok === O.sortKey);
+    th.classList.toggle("asc", th.dataset.ok === O.sortKey && O.sortDir === 1);
+    th.classList.toggle("desc", th.dataset.ok === O.sortKey && O.sortDir === -1);
+  });
+  renderCompactList();
+}
+$$("#oTbl thead th[data-ok]").forEach((th) => th.addEventListener("click", () => {
+  if (O.sortKey === th.dataset.ok) O.sortDir *= -1; else { O.sortKey = th.dataset.ok; O.sortDir = 1; }
+  renderOvpnTable();
+}));
+$("#oFilter").addEventListener("input", (e) => { O.filter = e.target.value; renderOvpnTable(); });
+$$("#oChips .chip").forEach((c) => c.addEventListener("click", () => {
+  O.chip = c.dataset.f;
+  $$("#oChips .chip").forEach((x) => x.classList.toggle("on", x === c));
+  renderOvpnTable();
+}));
+$("#oBody").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr");
+  if (!tr) return;
+  O.selected = tr.dataset.id;
+  if (e.target.dataset.act === "connect") { ovConnect(O.selected); renderOvpnTable(); return; }
+  renderOvpnTable();
+  openOvpnDrawer(O.selected);
+});
+$("#oBody").addEventListener("dblclick", (e) => { const tr = e.target.closest("tr"); if (tr) ovConnect(tr.dataset.id); });
+
+// ----- drawer -----
+function openOvpnDrawer(id) {
+  const p = O.profiles.get(id);
+  if (!p) return;
+  closeDrawer();
+  $("#oDrawer").classList.add("open");
+  $("#oDrTitle").textContent = p.name;
+  $("#oDrSub").textContent = `${srcName(p.source)} · ${p.proto.toUpperCase()} ${p.host}:${p.port}`;
+  $("#oDrRemove").classList.toggle("hidden", p.source !== "imported");
+  const live = O.conn.state === "connected" && O.conn.profileId === id;
+  const c = O.conn;
+  const auth = p.needsAuth ? `
+    <div class="section-label">Login</div>
+    <div class="ov-auth">
+      <div class="cc">${p.hasCreds ? (p.source === "vpnbook" ? "VPNBook's shared login (updated with every list refresh)." : p.source === "vpngate" ? "VPN Gate accepts any login (vpn / vpn)." : "Saved.") : "This server asks for a username and password."}</div>
+      ${p.source === "imported" ? `<input id="oUser" placeholder="Username" value="${esc(p.user || "")}" /><input id="oPass" type="password" placeholder="Password" /><button class="btn small" id="oSaveCreds">Save login</button>` : ""}
+    </div>` : "";
+  const fr = live && c.fraud ? (c.fraud.detail || []).map((s) => `<div class="src"><div class="src-head"><span>${esc(s.name)}</span>${s.ok ? `<span class="score ${scoreLabel(s.score)}">${s.score}</span>` : `<span class="score Unknown">n/a</span>`}</div>${Object.keys(s.flags || {}).length ? `<div class="flags">${Object.entries(s.flags).filter(([, v]) => v !== "").map(([k, v]) => `<span class="fl">${esc(k)}: ${esc(v)}</span>`).join("")}</div>` : ""}${s.error ? `<div class="src-err">${esc(s.error)}</div>` : ""}</div>`).join("") : "";
+  $("#oDrBody").innerHTML = `
+    ${live ? `<div class="big-score ${esc(c.cleanLabel || "Unknown")}"><div class="num">${c.clean >= 0 && c.cleanLabel ? c.clean : "—"}</div><div><div style="font-weight:700">Connected${c.exitIp ? " · exit " + esc(c.exitIp) : ""}</div><div class="cc">${c.fraud ? `${c.fraud.sources} of 3 cleanliness sources answered` : "Use “Check clean” on the connection card for a cleanliness score"}</div></div></div>` : ""}
+    <div class="section-label">Probe (from your PC)</div>
+    <div class="kv">
+      <div>Handshake</div><div>${p.ok ? p.rtt + " ms" : p.tested ? "no answer" : "not tested"}${p.err ? ` <span class="cc">(${esc(p.err)})</span>` : ""}</div>
+      <div>TCP connect</div><div>${p.tcpMs ? p.tcpMs + " ms" : p.proto === "udp" ? "UDP (no TCP step)" : "—"}</div>
+      <div>Tested</div><div>${p.testedAt ? ago(p.testedAt) : "never"}</div>
+    </div>
+    <div class="section-label">Server</div>
+    <div class="kv">
+      <div>Country</div><div>${p.cc ? `<span class="flag">${flag(p.cc)}</span>` : ""}${esc(p.country || p.cc || "—")}</div>
+      <div>Address</div><div>${esc(p.host)}:${p.port} ${esc(p.proto.toUpperCase())}</div>
+      <div>Operator</div><div>${esc(p.operator || "—")}</div>
+      <div>Cipher</div><div>${esc(p.cipher || "—")}${p.tlsWrap ? ` · ${esc(p.tlsWrap)}` : ""}</div>
+      ${p.source === "vpngate" ? `<div>VPN Gate ping</div><div>${p.upPing ? p.upPing + " ms" : "—"} <span class="cc">(their measurement)</span></div>
+      <div>VPN Gate speed</div><div>${fmtMbit(p.upSpeed) || "—"}</div>
+      <div>Sessions</div><div>${p.upSessions ?? 0}</div>
+      <div>Score</div><div>${p.upScore || "—"}</div>
+      <div>Uptime</div><div>${p.upUptime ? Math.round(p.upUptime / 86400000) + " days" : "—"}</div>` : ""}
+      ${p.message ? `<div>Message</div><div>${esc(p.message)}</div>` : ""}
+    </div>
+    ${auth}
+    ${fr ? `<div class="section-label">Cleanliness sources</div>${fr}` : ""}`;
+  $("#oDrConnect").textContent = live ? "Disconnect" : "Connect";
+}
+function closeOvpnDrawer() { $("#oDrawer").classList.remove("open"); }
+function refreshOvpnDrawer(id) { if (O.selected === id && $("#oDrawer").classList.contains("open")) openOvpnDrawer(id); }
+$("#oDrClose").addEventListener("click", closeOvpnDrawer);
+$("#oDrConnect").addEventListener("click", () => {
+  if (!O.selected) return;
+  if (O.conn.state === "connected" && O.conn.profileId === O.selected) return call("DisconnectOvpn");
+  ovConnect(O.selected);
+});
+$("#oDrProbe").addEventListener("click", async () => { if (O.selected) { try { await call("ProbeOvpn", O.selected); toast("Probing…"); } catch {} } });
+$("#oDrRemove").addEventListener("click", async () => {
+  if (!O.selected) return;
+  const st = await call("RemoveOvpnProfile", O.selected);
+  closeOvpnDrawer(); applyOvpnState(st);
+});
+$("#oDrBody").addEventListener("click", async (e) => {
+  if (e.target.id !== "oSaveCreds") return;
+  try {
+    await call("SetOvpnCredentials", O.selected, $("#oUser").value, $("#oPass").value);
+    const p = O.profiles.get(O.selected); if (p) { p.hasCreds = true; p.user = $("#oUser").value.trim(); }
+    toast("Login saved"); renderOvpnTable(); refreshOvpnDrawer(O.selected);
+  } catch {}
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOvpnDrawer(); });
+
+// ----- sources (test card + settings) -----
+function renderOvpnSources() {
+  const l = O.sources.filter((s) => s.enabled && s.stats && s.stats.servers > 0);
+  $("#oSources").innerHTML = l.length ? `<span>Sources:</span>` + l.map((s) => `<span class="bs" title="${esc(s.desc || "")}"><b>${esc(s.name)}</b> <i>${s.stats.rate.toFixed(0)}%</i> · ${s.stats.ok}/${s.stats.servers}${s.stats.bestRtt ? ` · best ${s.stats.bestRtt} ms` : ""}</span>`).join("") : "";
+  const errs = O.sources.filter((s) => s.enabled && s.lastError && s.id !== "imported");
+  const w = $("#oWarn");
+  const msgs = [];
+  if (!O.available) msgs.push(O.message);
+  errs.forEach((s) => msgs.push(`${s.name}: ${s.lastCount ? "using the last list — " : ""}${s.lastError}`));
+  w.classList.toggle("hidden", !msgs.length);
+  w.textContent = msgs.join(" · ");
+  $("#ovSrcList").innerHTML = O.sources.map((s) => `
+    <div class="ov-src ${s.enabled ? "" : "off"}" data-id="${esc(s.id)}">
+      <label class="switch"><input type="checkbox" ${s.enabled ? "checked" : ""} data-ovsrc="${esc(s.id)}" /><span></span></label>
+      <div class="ov-src-main"><div class="sub-name">${esc(s.name)}</div><div class="hint">${esc(s.desc || "")}</div>
+        ${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}
+        ${s.lastError ? `<div class="err" title="${esc(s.lastError)}">${esc(s.lastError)}</div>` : ""}</div>
+      <div class="sub-stat">${s.lastFetched ? `<b>${s.lastCount}</b> servers${s.lastVia ? `<span class="via">${esc(s.lastVia)}</span>` : ""}<br>${ago(s.lastFetched)}` : s.id === "imported" ? "" : "not fetched yet"}
+        ${s.stats ? `<br><span title="answered the OpenVPN handshake in the last test">${s.stats.ok}/${s.stats.servers} working · ${s.stats.rate.toFixed(1)}%</span>` : ""}</div>
+    </div>`).join("");
+  $("#ovInfo").textContent = O.available ? `${O.version || "OpenVPN"} bundled` : O.message || "";
+}
+$("#ovSrcList").addEventListener("change", async (e) => {
+  const id = e.target.dataset.ovsrc;
+  if (!id) return;
+  e.stopPropagation();
+  applyOvpnState(await call("SetOvpnSourceEnabled", id, e.target.checked));
+});
+$("#ovSrcList").addEventListener("input", (e) => { if (e.target.dataset.ovsrc) e.stopPropagation(); });
+$("#ovRefreshBtn").addEventListener("click", async () => {
+  const b = $("#ovRefreshBtn");
+  b.disabled = true; b.textContent = "Refreshing…";
+  try { applyOvpnState(await call("RefreshOvpnSources")); toast("OpenVPN lists refreshed"); } catch {}
+  b.disabled = false; b.textContent = "Refresh lists now";
+});
+
+function applyOvpnState(st) {
+  if (!st) return;
+  O.available = st.available; O.message = st.message || ""; O.version = st.version || ""; O.admin = st.admin;
+  O.sources = st.sources || [];
+  O.profiles = new Map((st.profiles || []).map((p) => [p.id, p]));
+  if (st.conn) O.conn = st.conn;
+  renderOvpnSources(); renderOvpnTable(); renderOvpnConn();
+}
+async function reloadOvpn() { try { applyOvpnState(await API.GetOvpnState()); } catch {} }
+
+function wireOvpn() {
+  RT.EventsOn("ovpn:conn", (c) => {
+    const prev = O.conn.state;
+    O.conn = c;
+    renderOvpnConn(); renderOvpnTable();
+    if (O.selected && c.profileId === O.selected) refreshOvpnDrawer(O.selected);
+    if (c.state === "connected" && prev !== "connected") toast(`OpenVPN connected: ${c.name}`);
+    if (c.state === "error" && prev !== "error") toast("OpenVPN: " + (c.error || "failed"), true);
+    if (c.state === "disconnected") renderConn();
+  });
+  RT.EventsOn("ovpn:results", (batch) => {
+    for (const p of batch) { if (!O.profiles.has(p.id)) O.newIds.add(p.id); O.profiles.set(p.id, p); }
+    renderOvpnTable();
+    if (O.selected && batch.some((p) => p.id === O.selected)) refreshOvpnDrawer(O.selected);
+  });
+  RT.EventsOn("ovpn:progress", onOvpnProgress);
+  RT.EventsOn("ovpn:start", (n) => { $("#oSummary").textContent = `Probing ${n} servers…`; reloadOvpn(); });
+  RT.EventsOn("ovpn:sources", (s) => { O.sources = s; renderOvpnSources(); });
+  RT.EventsOn("ovpn:done", (d) => {
+    setOvpnTesting(false);
+    if (!d.cancelled) $$("[data-ostage]").forEach((el) => { if ($(".st-count", el).textContent !== "skipped") { el.classList.add("done"); $("i", el).style.width = "100%"; } });
+    if (d.profiles) O.profiles = new Map(d.profiles.map((p) => [p.id, p]));
+    renderOvpnTable();
+    O.runBytes = d.bytes || O.runBytes; O.runFinal = true; renderOvpnData();
+    $("#oSummary").textContent = d.cancelled ? `Cancelled · ${d.ok} answered so far` : `${d.total} servers → ${d.ok} answered the handshake · ${Math.round(d.seconds)}s`;
+    toast(d.cancelled ? "OpenVPN test cancelled" : `OpenVPN: ${d.ok} of ${d.total} servers answered`);
+  });
+}
+
 // ---------- events ----------
 function wire() {
   RT.EventsOn("progress", onProgress);
@@ -719,6 +1166,7 @@ function wire() {
   RT.EventsOn("log", addLog);
   RT.EventsOn("speed", onSpeed);
   RT.EventsOn("speed:error", (m) => toast("Speed test failed: " + m, true));
+  wireOvpn();
   RT.EventsOn("update", (u) => {
     const fresh = u.available && !(S.upd && S.upd.available && S.upd.version === u.version);
     S.upd = u; renderUpdate();
@@ -740,6 +1188,8 @@ async function init() {
   $("#about").innerHTML = `VeePeeEn ${esc(st.version)} · ${esc(st.singbox)} · running as ${st.admin ? "administrator" : "<b style='color:#fbbf24'>standard user (TUN unavailable)</b>"}`;
   if (st.results?.length) $("#testSummary").textContent = `${st.results.length} working servers from the last test`;
   setTesting(!!st.testing);
+  try { applyOvpnState(await API.GetOvpnState()); } catch (e) { console.error(e); }
+  setSection(S.settings.section || "xray", false);
   fillSettings(); renderMode(); renderSubs(); renderConn(); renderTable();
   applyLayout(S.settings.layout || "compact");
   S.upd = st.update || {}; renderUpdate();

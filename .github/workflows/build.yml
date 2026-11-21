@@ -10,6 +10,12 @@ permissions:
 env:
   SINGBOX_VERSION: "1.14.4"
   WAILS_VERSION: "v2.17.1"
+  # OpenVPN section: official OpenVPN 2.6 MSI (GPG-verified against the OpenVPN security key
+  # F554A3687412CFFEBDEFE0A312F5F7B42F2B01E7 when the pin was taken) + tap-windows6 driver package
+  OPENVPN_MSI: "OpenVPN-2.6.23-I002-amd64.msi"
+  OPENVPN_MSI_SHA256: "31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6"
+  TAPWIN_VERSION: "9.27.0"
+  TAPWIN_SHA256: "36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5"
 
 jobs:
   build:
@@ -77,11 +83,68 @@ jobs:
           Expand-Archive sb.zip -DestinationPath sb
           Copy-Item "sb/sing-box-$v-windows-amd64/*" -Destination . -Include sing-box.exe,libcronet.dll
 
+      - name: Download official OpenVPN + drivers (checksum + Authenticode verified)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $msi = "${{ env.OPENVPN_MSI }}"
+          $ok = $false
+          foreach ($base in "https://build.openvpn.net/downloads/releases", "https://swupdate.openvpn.org/community/releases") {
+            try { Invoke-WebRequest "$base/$msi" -OutFile $msi; $ok = $true; break } catch { Write-Host "download from $base failed: $_" }
+          }
+          if (!$ok) { throw "could not download $msi" }
+          $h = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "${{ env.OPENVPN_MSI_SHA256 }}") { throw "OpenVPN MSI checksum mismatch: $h" }
+          $sig = Get-AuthenticodeSignature $msi
+          Write-Host "MSI signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "OpenVPN MSI signature is not valid" }
+          # administrative install = plain file extraction (no services, no drivers installed on the runner)
+          $p = Start-Process msiexec.exe -ArgumentList "/a `"$PWD\$msi`" /qn TARGETDIR=`"$PWD\ovx`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "msiexec /a failed: $($p.ExitCode)" }
+          $exe = Get-ChildItem ovx -Recurse -Filter openvpn.exe | Select-Object -First 1
+          if (!$exe) { throw "openvpn.exe not found in the MSI" }
+          $bin = $exe.DirectoryName
+          New-Item -ItemType Directory -Force openvpn, openvpn/drivers/tap-windows6, openvpn/drivers/ovpn-dco/win10, openvpn/drivers/ovpn-dco/win11 | Out-Null
+          foreach ($f in "openvpn.exe", "libcrypto-3-x64.dll", "libssl-3-x64.dll", "libpkcs11-helper-1.dll", "tapctl.exe") { Copy-Item "$bin/$f" openvpn/ }
+          if (Test-Path "$bin/vcruntime140.dll") { Copy-Item "$bin/vcruntime140.dll" openvpn/ }
+          $legacy = Get-ChildItem ovx -Recurse -Filter legacy.dll | Select-Object -First 1
+          if ($legacy) { Copy-Item $legacy.FullName openvpn/ }
+          $lic = Get-ChildItem ovx -Recurse -Filter license.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName openvpn/OpenVPN-LICENSE.txt }
+          foreach ($inf in Get-ChildItem ovx -Recurse -Filter ovpn-dco.inf) {
+            $sub = $inf.Directory.Name.ToLower()   # Win10 / Win11
+            if ($sub -in "win10", "win11") { Copy-Item "$($inf.DirectoryName)/*" "openvpn/drivers/ovpn-dco/$sub/" }
+          }
+          # tap-windows6 (Microsoft-signed Win10 driver package)
+          $tv = "${{ env.TAPWIN_VERSION }}"
+          Invoke-WebRequest "https://github.com/OpenVPN/tap-windows6/releases/download/$tv/dist.win10.zip" -OutFile tap.zip
+          $th = (Get-FileHash tap.zip -Algorithm SHA256).Hash.ToLower()
+          if ($th -ne "${{ env.TAPWIN_SHA256 }}") { throw "tap-windows6 checksum mismatch: $th" }
+          Expand-Archive tap.zip -DestinationPath tapx
+          Copy-Item tapx/dist.win10/amd64/OemVista.inf, tapx/dist.win10/amd64/tap0901.sys, tapx/dist.win10/amd64/tap0901.cat openvpn/drivers/tap-windows6/
+          foreach ($f in "openvpn/openvpn.exe", "openvpn/tapctl.exe", "openvpn/libcrypto-3-x64.dll") {
+            $s = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($s.Status) $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne "Valid") { throw "$f is not validly signed" }
+          }
+          if (!(Test-Path openvpn/drivers/ovpn-dco/win10/ovpn-dco.inf)) { throw "ovpn-dco driver package missing" }
+          & openvpn/openvpn.exe --version | Select-Object -First 1
+          $global:LASTEXITCODE = 0
+          Get-ChildItem openvpn -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+          "{0:N1} MB OpenVPN files" -f ((Get-ChildItem openvpn -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
       - name: Unit tests (configs validated by the real sing-box.exe)
         shell: pwsh
         run: |
           $env:SINGBOX = "$PWD\sing-box.exe"
-          go test ./core -v
+          go test ./core ./ovpn -v
+
+      - name: OpenVPN end-to-end check (informative; fetch + probe + tunnel without default route)
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: pwsh
+        run: go run ./cmd/ovpncheck -bin openvpn -connect 4
 
       - name: Build (wails + NSIS installer)
         shell: pwsh
@@ -110,6 +173,9 @@ jobs:
           }
           Copy-Item "build/bin/VeePeeEn-$v-setup.exe" -Destination .
           Get-FileHash "VeePeeEn-$v-setup.exe" -Algorithm SHA256 | Format-List
+          $mb = (Get-Item "VeePeeEn-$v-setup.exe").Length / 1MB
+          "setup.exe: {0:N1} MB" -f $mb
+          if ($mb -gt 95) { throw "setup.exe is too big for the releases repo ($mb MB)" }
 
       - name: Package zip
         if: always()
@@ -118,6 +184,7 @@ jobs:
           if (!(Test-Path build/bin/VeePeeEn.exe)) { throw "no exe built" }
           New-Item -ItemType Directory -Force pkg | Out-Null
           Copy-Item build/bin/VeePeeEn.exe, sing-box.exe, libcronet.dll, packaging/README.txt -Destination pkg
+          if (Test-Path openvpn/openvpn.exe) { Copy-Item openvpn -Destination pkg/openvpn -Recurse }
           Compress-Archive -Path pkg/* -DestinationPath VeePeeEn-win64.zip -Force
 
       - uses: actions/upload-artifact@v4

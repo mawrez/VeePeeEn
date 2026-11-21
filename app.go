@@ -17,7 +17,7 @@ import (
 	"veepeeen/core"
 )
 
-const appVersion = "1.2.0"
+const appVersion = "1.3.0"
 
 // App is bound to the frontend (window.go.main.App.*).
 type App struct {
@@ -45,6 +45,8 @@ type App struct {
 	speedCancel context.CancelFunc
 
 	upd updater
+
+	ov *ovpnMgr // OpenVPN section (app_ovpn.go)
 }
 
 // NewApp creates the app.
@@ -109,12 +111,18 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.log("VeePeeEn %s · %s · data in %s · admin=%v", appVersion, a.sb.Version(), st.Dir, core.IsElevated())
 
+	a.ovpnInit()
+
 	go a.flushLoop()
 	go a.updateLoop()
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.CancelTest()
+	if a.ov != nil {
+		a.CancelOvpnTest()
+		a.ov.runner.Disconnect()
+	}
 	if a.conn != nil {
 		a.conn.Disconnect()
 	}
@@ -447,7 +455,7 @@ func (a *App) startTest(nodes []*core.Node) error {
 			sc.Input, sc.Stage1Alive, sc.Stage2Work, sc.Stage3Exit, sc.Fraud, sc.Input-sc.Stage1Alive,
 			core.FmtMB(sc.Bytes), core.FmtMB(sc.PayloadBytes), sc.Tunnels)
 		a.emit("test:done", map[string]any{"cancelled": cancelled, "results": results, "counts": sc, "seconds": time.Since(t0).Seconds()})
-		if !cancelled && s.AutoConnect && len(results) > 0 && a.conn.State().State != "connected" {
+		if !cancelled && s.AutoConnect && len(results) > 0 && a.conn.State().State != "connected" && !a.ov.runner.Active() {
 			_, _ = a.ConnectBest()
 		}
 	}()
@@ -645,7 +653,14 @@ func (a *App) Connect(id string) error {
 	a.mu.Lock()
 	s := a.settings
 	a.mu.Unlock()
-	go func() { _ = a.conn.Connect(r, s) }()
+	go func() {
+		// one connection type at a time: stop OpenVPN before sing-box takes over
+		if a.ov != nil && a.ov.runner.Active() {
+			a.log("switching to v2ray/xray: stopping the OpenVPN connection")
+			a.ov.runner.Disconnect()
+		}
+		_ = a.conn.Connect(r, s)
+	}()
 	return nil
 }
 

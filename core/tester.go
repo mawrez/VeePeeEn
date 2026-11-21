@@ -14,7 +14,7 @@ import (
 )
 
 // SettingsVersion bumps when defaults change in a way old saved settings should pick up.
-const SettingsVersion = 4
+const SettingsVersion = 5
 
 // Settings are user-tunable knobs (persisted).
 type Settings struct {
@@ -43,6 +43,14 @@ type Settings struct {
 	ProxyCheckKey   string `json:"proxyCheckKey"`   // optional free key: raises the daily limit
 	Layout          string `json:"layout"`          // compact | full (last chosen UI layout)
 	AutoUpdateCheck bool   `json:"autoUpdateCheck"` // check for app updates on startup + every 6h (never downloads)
+
+	// OpenVPN section (Windows only; ignored by Android)
+	Section         string `json:"section"`         // xray | openvpn (last chosen section)
+	OvpnDriver      string `json:"ovpnDriver"`      // auto (tap-windows6) | dco (ovpn-dco when the server allows AEAD)
+	OvpnTimeoutMs   int    `json:"ovpnTimeoutMs"`   // handshake probe timeout
+	OvpnConcurrency int    `json:"ovpnConcurrency"` // probes in flight
+	OvpnMaxAgeMin   int    `json:"ovpnMaxAgeMin"`   // re-download server lists older than this on "Test all"
+	OvpnLegacyTLS   bool   `json:"ovpnLegacyTls"`   // tls-cipher DEFAULT:@SECLEVEL=0 for old (VPN Gate / CBC) servers
 }
 
 // TestURLChoices are offered in the UI.
@@ -56,6 +64,7 @@ func DefaultSettings() Settings {
 		ConfirmURL: "https://cp.cloudflare.com/generate_204", MaxDeep: 60,
 		SpeedBytes: 512 * 1024, SpeedTimeoutSec: 8, FraudCheck: true, Port: 10809, Mode: "tun",
 		TunnelDNS: true, RemoteDNS: "1.1.1.1", Layout: "compact", AutoUpdateCheck: true,
+		Section: "xray", OvpnDriver: "auto", OvpnTimeoutMs: 3500, OvpnConcurrency: 32, OvpnMaxAgeMin: 30, OvpnLegacyTLS: true,
 	}
 }
 
@@ -81,6 +90,11 @@ func (s *Settings) Migrate() {
 	if s.Ver < 4 {
 		// v4: in-app update check (on by default; only checks, never downloads on its own)
 		s.AutoUpdateCheck = d.AutoUpdateCheck
+	}
+	if s.Ver < 5 {
+		// v5: OpenVPN section
+		s.Section, s.OvpnDriver, s.OvpnLegacyTLS = d.Section, d.OvpnDriver, d.OvpnLegacyTLS
+		s.OvpnTimeoutMs, s.OvpnConcurrency, s.OvpnMaxAgeMin = d.OvpnTimeoutMs, d.OvpnConcurrency, d.OvpnMaxAgeMin
 	}
 	s.Ver = SettingsVersion
 }
@@ -135,6 +149,21 @@ func (s *Settings) Normalize() {
 	}
 	if s.Layout != "full" {
 		s.Layout = "compact"
+	}
+	if s.Section != "openvpn" {
+		s.Section = "xray"
+	}
+	if s.OvpnDriver != "dco" {
+		s.OvpnDriver = "auto"
+	}
+	if s.OvpnTimeoutMs < 500 || s.OvpnTimeoutMs > 20000 {
+		s.OvpnTimeoutMs = d.OvpnTimeoutMs
+	}
+	if s.OvpnConcurrency <= 0 || s.OvpnConcurrency > 256 {
+		s.OvpnConcurrency = d.OvpnConcurrency
+	}
+	if s.OvpnMaxAgeMin <= 0 {
+		s.OvpnMaxAgeMin = d.OvpnMaxAgeMin
 	}
 	s.Ver = SettingsVersion
 }

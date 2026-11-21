@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -29,6 +30,10 @@ func main() {
 		// user declined UAC: continue unelevated (Proxy mode still works)
 	}
 
+	if hasArg("--relaunch") {
+		// started by "Restart as administrator": let the old instance release the single-instance lock
+		time.Sleep(2500 * time.Millisecond)
+	}
 	app := NewApp()
 	// open in the last chosen layout (compact switcher by default)
 	layout := "compact"
