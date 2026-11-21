@@ -111,8 +111,18 @@ jobs:
           if ($legacy) { Copy-Item $legacy.FullName openvpn/ }
           $lic = Get-ChildItem ovx -Recurse -Filter license.txt | Select-Object -First 1
           if ($lic) { Copy-Item $lic.FullName openvpn/OpenVPN-LICENSE.txt }
-          foreach ($inf in Get-ChildItem ovx -Recurse -Filter ovpn-dco.inf) {
+          # ovpn-dco comes from a merge module; if the administrative install did not lay it out,
+          # extract the MSI with python-msi (pure-Python reader) instead
+          $dco = @(Get-ChildItem ovx -Recurse -Filter ovpn-dco.inf -ErrorAction SilentlyContinue)
+          if ($dco.Count -eq 0) {
+            Write-Host "ovpn-dco not in the admin install, extracting with python-msi"
+            python -m pip install --quiet python-msi
+            python -m pymsi extract $msi -o ovx2
+            $dco = @(Get-ChildItem ovx2 -Recurse -Filter ovpn-dco.inf -ErrorAction SilentlyContinue)
+          }
+          foreach ($inf in $dco) {
             $sub = $inf.Directory.Name.ToLower()   # Win10 / Win11
+            Write-Host "ovpn-dco package: $($inf.DirectoryName)"
             if ($sub -in "win10", "win11") { Copy-Item "$($inf.DirectoryName)/*" "openvpn/drivers/ovpn-dco/$sub/" }
           }
           # tap-windows6 (Microsoft-signed Win10 driver package)
@@ -127,7 +137,12 @@ jobs:
             Write-Host "$f : $($s.Status) $($s.SignerCertificate.Subject)"
             if ($s.Status -ne "Valid") { throw "$f is not validly signed" }
           }
-          if (!(Test-Path openvpn/drivers/ovpn-dco/win10/ovpn-dco.inf)) { throw "ovpn-dco driver package missing" }
+          if (!(Test-Path openvpn/drivers/ovpn-dco/win10/ovpn-dco.inf)) {
+            # optional: the app falls back to tap-windows6 without it
+            Write-Host "::warning::ovpn-dco driver package not found in the MSI - shipping tap-windows6 only"
+            Remove-Item -Recurse -Force openvpn/drivers/ovpn-dco
+          }
+          foreach ($f in "OemVista.inf", "tap0901.sys", "tap0901.cat") { if (!(Test-Path "openvpn/drivers/tap-windows6/$f")) { throw "tap-windows6 $f missing" } }
           & openvpn/openvpn.exe --version | Select-Object -First 1
           $global:LASTEXITCODE = 0
           Get-ChildItem openvpn -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
