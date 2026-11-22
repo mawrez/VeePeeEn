@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -22,7 +23,7 @@ import (
 )
 
 // AppVersion is shown in the UI.
-const AppVersion = "1.1.0-android"
+const AppVersion = "1.3.2-android"
 
 // EventSink receives events (name + JSON payload) on Go goroutines; Kotlin posts them to the UI.
 // Names: progress, results, subs, conn, log, test:start, test:done, speed, speed:error.
@@ -75,6 +76,20 @@ func mobileDefaults(s *core.Settings) {
 	if s.BatchSize > 100 {
 		s.BatchSize = 100
 	}
+	if runtime.GOARCH == "arm" || runtime.GOARCH == "386" {
+		// 32-bit phones: small address space and usually little RAM, so keep fewer
+		// sing-box outbounds and probes alive at once.
+		if s.TCPConcurrency > 64 {
+			s.TCPConcurrency = 64
+		}
+		if s.BatchSize > 50 {
+			s.BatchSize = 50
+		}
+		if s.InFlight > 16 {
+			s.InFlight = 16
+		}
+		s.ParallelBatches = 1
+	}
 	s.Mode, s.SystemProxy, s.AllowLAN, s.Port = "tun", false, false, 10809
 	s.AutoConnect = false
 }
@@ -93,6 +108,13 @@ func Init(dataDir string, sink EventSink) error {
 	}
 	tmp := filepath.Join(dataDir, "tmp")
 	_ = os.MkdirAll(tmp, 0o755)
+	// A Go panic kills the whole app. Keep its report so the next launch can show it in Logs.
+	crashPath := filepath.Join(dataDir, "crash.log")
+	prevCrash, _ := os.ReadFile(crashPath)
+	if cf, err := os.Create(crashPath); err == nil {
+		_ = debug.SetCrashOutput(cf, debug.CrashOptions{})
+		cf.Close()
+	}
 	a := &app{store: &core.Store{Dir: dataDir}, sink: sink, pending: map[string]core.Result{}}
 	a.testEng = &inprocEngine{dataDir: dataDir, tmpDir: tmp, platform: func() adapter.PlatformInterface { return &platform{} }}
 	a.vpnEng = &inprocEngine{dataDir: dataDir, tmpDir: tmp, platform: func() adapter.PlatformInterface {
@@ -120,7 +142,14 @@ func Init(dataDir string, sink EventSink) error {
 		r.Name = core.StripLeadingFlags(r.Name)
 	}
 	theApp = a
-	a.log("VeePeeEn %s · %s · data in %s", AppVersion, a.testEng.Version(), dataDir)
+	a.log("VeePeeEn %s · %s · %s/%s · data in %s", AppVersion, a.testEng.Version(), runtime.GOOS, runtime.GOARCH, dataDir)
+	if c := strings.TrimSpace(string(prevCrash)); c != "" {
+		if len(c) > 4000 {
+			c = c[:4000] + "\n…"
+		}
+		a.log("The app crashed last time. Crash report:\n%s", c)
+		_ = os.WriteFile(filepath.Join(dataDir, "crash-prev.log"), prevCrash, 0o644)
+	}
 	go a.flushLoop()
 	return nil
 }

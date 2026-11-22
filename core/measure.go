@@ -21,22 +21,24 @@ import (
 // and TLS handshakes to the remote server, which never touch our sockets) is estimated
 // per tunnel that actually carried data.
 type Meter struct {
-	up, down int64 // payload bytes, exact
-	est      int64 // estimated overhead bytes (handshakes, TCP probes)
-	tunnels  int64 // tunnels that carried a response
+	// atomic.Int64 is always 64-bit aligned, also on 32-bit ARM (armeabi-v7a),
+	// where atomic ops on a plain misaligned int64 field panic.
+	up, down atomic.Int64 // payload bytes, exact
+	est      atomic.Int64 // estimated overhead bytes (handshakes, TCP probes)
+	tunnels  atomic.Int64 // tunnels that carried a response
 }
 
 // AddEstimate adds estimated bytes (e.g. TCP SYN/ACK of stage 1).
 func (m *Meter) AddEstimate(n int64) {
 	if m != nil {
-		atomic.AddInt64(&m.est, n)
+		m.est.Add(n)
 	}
 }
 
 // AddPayload adds exact bytes moved outside the proxied clients (e.g. subscription downloads).
 func (m *Meter) AddPayload(n int64) {
 	if m != nil {
-		atomic.AddInt64(&m.down, n)
+		m.down.Add(n)
 	}
 }
 
@@ -45,7 +47,7 @@ func (m *Meter) Payload() int64 {
 	if m == nil {
 		return 0
 	}
-	return atomic.LoadInt64(&m.up) + atomic.LoadInt64(&m.down)
+	return m.up.Load() + m.down.Load()
 }
 
 // Total returns payload + estimated overhead.
@@ -53,7 +55,7 @@ func (m *Meter) Total() int64 {
 	if m == nil {
 		return 0
 	}
-	return m.Payload() + atomic.LoadInt64(&m.est)
+	return m.Payload() + m.est.Load()
 }
 
 // Tunnels returns how many proxied connections carried data.
@@ -61,25 +63,25 @@ func (m *Meter) Tunnels() int64 {
 	if m == nil {
 		return 0
 	}
-	return atomic.LoadInt64(&m.tunnels)
+	return m.tunnels.Load()
 }
 
 type countConn struct {
 	net.Conn
 	m        *Meter
 	overhead int64
-	read     int64
-	charged  int32
+	read     atomic.Int64
+	charged  atomic.Int32
 }
 
 func (c *countConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
-		atomic.AddInt64(&c.m.down, int64(n))
+		c.m.down.Add(int64(n))
 		// SOCKS reply is 10 bytes; anything beyond means the remote tunnel really worked
-		if atomic.AddInt64(&c.read, int64(n)) > 64 && atomic.CompareAndSwapInt32(&c.charged, 0, 1) {
-			atomic.AddInt64(&c.m.est, c.overhead)
-			atomic.AddInt64(&c.m.tunnels, 1)
+		if c.read.Add(int64(n)) > 64 && c.charged.CompareAndSwap(0, 1) {
+			c.m.est.Add(c.overhead)
+			c.m.tunnels.Add(1)
 		}
 	}
 	return n, err
@@ -88,7 +90,7 @@ func (c *countConn) Read(b []byte) (int, error) {
 func (c *countConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	if n > 0 {
-		atomic.AddInt64(&c.m.up, int64(n))
+		c.m.up.Add(int64(n))
 	}
 	return n, err
 }

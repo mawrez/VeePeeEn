@@ -2,6 +2,24 @@
 
 package com.veepeeen.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -70,7 +88,7 @@ import com.veepeeen.app.fmtRate
 import com.veepeeen.app.launchMain
 import org.json.JSONObject
 
-private val cardShape = RoundedCornerShape(14.dp)
+private val cardShape = RoundedCornerShape(20.dp)
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -78,9 +96,9 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(Pal.panel)
+            .background(Pal.cardBrush)
             .border(1.dp, Pal.line, cardShape)
-            .padding(14.dp)
+            .padding(16.dp)
     ) { content() }
 }
 
@@ -96,6 +114,23 @@ fun cleanColor(label: String): Color = when (label) {
     "Medium" -> Pal.amber
     "Dirty" -> Pal.red
     else -> Pal.dim
+}
+
+/** Rounded tinted pill: "212 ms", "86 · Clean", "↓ 1.2 MB/s". */
+@Composable
+fun Pill(text: String, color: Color, mono: Boolean = false) {
+    Text(
+        text,
+        color = color,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -116,8 +151,8 @@ fun ServersScreen(onConnect: (String) -> Unit, onDisconnect: () -> Unit) {
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ConnectionPanel(conn, working.isNotEmpty(), onConnect, onDisconnect) }
         item { TestPanel(testing, progress, lastRun, results.size, working.size) }
@@ -130,12 +165,22 @@ fun ServersScreen(onConnect: (String) -> Unit, onDisconnect: () -> Unit) {
             )
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${shown.size} servers" + if (working.isNotEmpty()) " · ${working.size} working" else "",
-                    color = Pal.muted, fontSize = 13.sp, modifier = Modifier.weight(1f),
+            Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("BEST SERVERS", style = captionStyle)
+                    Text(
+                        "${shown.size} shown" + if (working.isNotEmpty()) " · ${working.size} working" else "",
+                        color = Pal.muted, fontSize = 12.sp,
+                    )
+                }
+                FilterChip(
+                    selected = cleanOnly, onClick = { cleanOnly = !cleanOnly }, label = { Text("Clean only") },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Pal.green.copy(alpha = 0.18f), selectedLabelColor = Pal.green,
+                        labelColor = Pal.muted,
+                    ),
                 )
-                FilterChip(selected = cleanOnly, onClick = { cleanOnly = !cleanOnly }, label = { Text("Clean only") })
             }
         }
         if (shown.isEmpty()) {
@@ -214,69 +259,112 @@ fun ServersScreen(onConnect: (String) -> Unit, onDisconnect: () -> Unit) {
 
 @Composable
 private fun ConnectionPanel(c: Conn, haveServers: Boolean, onConnect: (String) -> Unit, onDisconnect: () -> Unit) {
+    val (label, color) = when (c.state) {
+        "connected" -> "Connected" to Pal.green
+        "connecting" -> "Connecting…" to Pal.amber
+        "error" -> "Connection failed" to Pal.red
+        else -> "Not connected" to Pal.muted
+    }
+    val ring by animateColorAsState(
+        when (c.state) {
+            "connected" -> Pal.green
+            "connecting" -> Pal.amber
+            "error" -> Pal.red
+            else -> Pal.accent
+        }, animationSpec = tween(500), label = "ring",
+    )
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val glow by pulse.animateFloat(
+        initialValue = 0.25f, targetValue = if (c.busy) 0.7f else 0.45f,
+        animationSpec = infiniteRepeatable(tween(if (c.busy) 700 else 1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glow",
+    )
     Panel {
-        Column {
-            val (label, color) = when (c.state) {
-                "connected" -> "Connected" to Pal.green
-                "connecting" -> "Connecting…" to Pal.amber
-                "error" -> "Error" to Pal.red
-                else -> "Not connected" to Pal.muted
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier
+                    .size(168.dp)
+                    .drawBehind {
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(ring.copy(alpha = glow), Color.Transparent),
+                                radius = size.minDimension / 2f,
+                            ),
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(132.dp)
+                        .clip(CircleShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1B2134), Color(0xFF0E121D))))
+                        .border(5.dp, ring, CircleShape)
+                        .clickable {
+                            if (c.connected || c.busy) onDisconnect()
+                            else if (haveServers) onConnect("")
+                            else Core.toast("Run a test first to find working servers")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { PowerGlyph(ring, Modifier.size(52.dp)) }
             }
-            Text(label, color = color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(label, color = color, fontWeight = FontWeight.Bold, fontSize = 20.sp)
             Spacer(Modifier.height(4.dp))
             if (c.serverName.isNotEmpty() && c.state != "disconnected") {
                 val flag = flagEmoji(c.cc)
                 Text(
                     (if (flag.isNotEmpty()) "$flag  " else "") + c.serverName,
-                    fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 14.sp, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(c.proto, color = Pal.dim, fontSize = 12.sp)
+                if (c.proto.isNotEmpty()) Text(c.proto, color = Pal.dim, fontSize = 12.sp)
             } else {
                 Text(
-                    if (haveServers) "Tap Connect for the best server, or tap any server below."
+                    if (haveServers) "Tap to connect to the best server, or pick one below."
                     else "Run a test first to find working servers.",
-                    color = Pal.muted, fontSize = 13.sp,
+                    color = Pal.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                 )
             }
             if (c.state == "error" && c.error.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(c.error, color = Pal.red, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text(c.error, color = Pal.red, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (c.connected) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Stat("Latency", if (c.latency > 0) "${c.latency} ms" else "…", latencyColor(c.latency))
-                    Stat("Cold", if (c.coldLatency > 0) "${c.coldLatency} ms" else "…", Pal.muted)
-                    Stat("↓", fmtRate(c.down), Pal.accent2)
-                    Stat("↑", fmtRate(c.up), Pal.accent)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Pill(if (c.latency > 0) "${c.latency} ms" else "… ms", latencyColor(c.latency), mono = true)
+                    Pill("↓ ${fmtRate(c.down)}", Pal.accent2)
+                    Pill("↑ ${fmtRate(c.up)}", Pal.accent)
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Used ${fmtBytes(c.totalDown + c.totalUp)} · proxy 127.0.0.1:${c.port} (SOCKS5/HTTP) · " +
+                    "Used ${fmtBytes(c.totalDown + c.totalUp)} · proxy 127.0.0.1:${c.port} · " +
                         if (c.tunnelDns) "tunnel DNS" else "system DNS",
                     color = Pal.dim, fontSize = 11.sp,
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            if (c.connected || c.busy) {
-                Button(
-                    onClick = onDisconnect, modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A1F27), contentColor = Pal.text),
-                ) { Text("Disconnect") }
-            } else {
-                Button(onClick = { onConnect("") }, enabled = haveServers, modifier = Modifier.fillMaxWidth()) {
-                    Text("Connect (best server)")
-                }
-            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
 
+/** The classic power symbol, drawn so it needs no extra icon library. */
 @Composable
-private fun Stat(label: String, value: String, color: Color) {
-    Column {
-        Text(label, color = Pal.dim, fontSize = 11.sp)
-        Text(value, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+private fun PowerGlyph(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.1f
+        val inset = stroke / 2f + size.minDimension * 0.06f
+        drawArc(
+            color = color, startAngle = -55f, sweepAngle = 290f, useCenter = false,
+            topLeft = Offset(inset, inset + size.minDimension * 0.04f),
+            size = Size(size.width - inset * 2, size.height - inset * 2),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        drawLine(
+            color = color, start = Offset(size.width / 2f, stroke / 2f), end = Offset(size.width / 2f, size.height * 0.46f),
+            strokeWidth = stroke, cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -305,6 +393,23 @@ private fun overall(p: Progress): Float {
     }
 }
 
+private val steps = listOf("Fetch", "TCP", "Delay", "Exit IP", "Clean")
+private fun stepIndex(stage: String): Int = when (stage) {
+    "fetch", "parse" -> 0
+    "tcp" -> 1
+    "real" -> 2
+    "exit" -> 3
+    "fraud" -> 4
+    else -> -1
+}
+
+@Composable
+private fun GradientBar(fraction: Float, modifier: Modifier = Modifier, brush: Brush = Pal.accentBrush) {
+    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Pal.line)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(brush))
+    }
+}
+
 @Composable
 private fun TestPanel(testing: Boolean, p: Progress, lastRun: String, total: Int, working: Int) {
     val target = if (testing) overall(p) else if (p.stage.isNotEmpty()) 1f else 0f
@@ -313,39 +418,68 @@ private fun TestPanel(testing: Boolean, p: Progress, lastRun: String, total: Int
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Mass test", fontWeight = FontWeight.SemiBold)
+                    Text("Find servers", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        if (testing) "${stageLabel(p)} · ${p.done}/${p.total}" +
-                            (if (p.alive > 0) " · ${p.alive} ok" else "")
+                        if (testing) "${stageLabel(p)} · ${p.done}/${p.total}" + (if (p.alive > 0) " · ${p.alive} ok" else "")
                         else if (lastRun.isNotEmpty()) lastRun
-                        else "TCP pre-filter → real delay → deep check (exit IP + clean score)",
+                        else "Fetch subscriptions, then test every server for real.",
                         color = Pal.muted, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 if (testing) {
-                    OutlinedButton(onClick = { Core.fire("cancelTest") }) { Text("Cancel") }
+                    OutlinedButton(onClick = { Core.fire("cancelTest") }, shape = RoundedCornerShape(14.dp)) { Text("Cancel") }
                 } else {
-                    Button(onClick = { Core.fire("startTest") }) { Text("Test all") }
+                    GradientButton("Test all") { Core.fire("startTest") }
                 }
             }
             if (testing) {
+                Spacer(Modifier.height(14.dp))
+                val cur = stepIndex(p.stage)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    steps.forEachIndexed { i, name ->
+                        val col = when {
+                            i < cur -> Pal.green
+                            i == cur -> Pal.accent2
+                            else -> Pal.dim
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(col))
+                            Spacer(Modifier.width(4.dp))
+                            Text(name, color = col, fontSize = 11.sp, fontWeight = if (i == cur) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { anim },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = Pal.accent, trackColor = Pal.line,
-                )
-                Spacer(Modifier.height(6.dp))
+                GradientBar(anim)
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "${p.elapsed.toInt()}s · ~${fmtBytes(p.bytes)} used" + if (p.message.isNotEmpty()) " · ${p.message}" else "",
                     color = Pal.dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             } else if (total > 0) {
-                Spacer(Modifier.height(6.dp))
-                TextButton(onClick = { Core.fire("retest") }) { Text("Re-test current list ($total)") }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = { Core.fire("retest") }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("Re-test current list ($total)", color = Pal.accent2)
+                }
             }
         }
+    }
+}
+
+@Composable
+fun GradientButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (enabled) Pal.accentBrush else Brush.linearGradient(listOf(Pal.panel2, Pal.panel2)))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (enabled) Color.White else Pal.dim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 
@@ -355,7 +489,8 @@ private fun SpeedPanel(speed: SpeedProg, working: Int, onTop: (Int) -> Unit, onC
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Speed test (on demand)", fontWeight = FontWeight.SemiBold)
+                    Text("Speed test", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         if (speed.running) "Testing ${speed.done}/${speed.total} · ${speed.ok} ok · ~${fmtBytes(speed.bytes)}"
                         else "Never automatic. 512 KB per server, you confirm first.",
@@ -363,30 +498,19 @@ private fun SpeedPanel(speed: SpeedProg, working: Int, onTop: (Int) -> Unit, onC
                     )
                 }
                 if (speed.running) {
-                    OutlinedButton(onClick = { Core.fire("cancelSpeed") }) { Text("Stop") }
+                    OutlinedButton(onClick = { Core.fire("cancelSpeed") }, shape = RoundedCornerShape(14.dp)) { Text("Stop") }
                 }
             }
+            Spacer(Modifier.height(12.dp))
             if (!speed.running) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (n in listOf(10, 20, 30)) {
-                        OutlinedButton(
-                            onClick = { onTop(n) }, enabled = working > 0,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                        ) { Text("Top $n", fontSize = 13.sp) }
-                    }
-                    OutlinedButton(
-                        onClick = onCustom, enabled = working > 0,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                    ) { Text("N…", fontSize = 13.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (n in listOf(10, 20, 30)) ChoiceChip("Top $n", working > 0, Modifier.weight(1f)) { onTop(n) }
+                    ChoiceChip("N…", working > 0, Modifier.weight(1f), onCustom)
                 }
             } else {
-                Spacer(Modifier.height(8.dp))
-                val f = if (speed.total > 0) speed.done.toFloat() / speed.total else 0f
-                LinearProgressIndicator(
-                    progress = { f },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = Pal.accent2, trackColor = Pal.line,
+                GradientBar(
+                    if (speed.total > 0) speed.done.toFloat() / speed.total else 0f,
+                    brush = Brush.linearGradient(listOf(Pal.accent2, Pal.green)),
                 )
             }
         }
@@ -394,28 +518,45 @@ private fun SpeedPanel(speed: SpeedProg, working: Int, onTop: (Int) -> Unit, onC
 }
 
 @Composable
+private fun ChoiceChip(text: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(Pal.glass)
+            .border(1.dp, Pal.line, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (enabled) Pal.text else Pal.dim) }
+}
+
+@Composable
 private fun ServerRow(s: Server, active: Boolean, onClick: () -> Unit, onSpeed: () -> Unit, onDetail: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (active) Color(0xFF1C1940) else Pal.panel)
+            .background(if (active) Brush.horizontalGradient(listOf(Color(0xFF231C52), Color(0xFF12202E))) else Pal.cardBrush)
             .border(1.dp, if (active) Pal.accent else Pal.line, shape)
             .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val flag = flagEmoji(s.cc)
-        Text(if (flag.isNotEmpty()) flag else "·", fontSize = 20.sp, modifier = Modifier.widthIn(min = 30.dp))
-        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(Pal.glass),
+            contentAlignment = Alignment.Center,
+        ) { Text(if (flag.isNotEmpty()) flag else "🌐", fontSize = 18.sp) }
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(s.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            Text(s.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, color = Pal.text)
+            Spacer(Modifier.height(2.dp))
             val sub = buildString {
                 append(s.proto)
-                if (s.cc.isNotEmpty()) append(" · ").append(s.cc)
                 if (s.isp.isNotEmpty()) append(" · ").append(s.isp)
                 if (s.speedTested) {
                     append(" · ")
@@ -424,24 +565,15 @@ private fun ServerRow(s: Server, active: Boolean, onClick: () -> Unit, onSpeed: 
             }
             Text(sub, fontSize = 11.sp, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                if (s.delay > 0) "${s.delay} ms" else "—",
-                color = latencyColor(s.delay), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (s.coldMs > 0) Text("cold ${s.coldMs}", color = Pal.dim, fontSize = 10.sp)
-                if (s.cleanLabel.isNotEmpty() && s.cleanLabel != "Unknown") {
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(cleanColor(s.cleanLabel)))
-                    Spacer(Modifier.width(3.dp))
-                    Text(if (s.clean >= 0) "${s.clean}" else s.cleanLabel, color = cleanColor(s.cleanLabel), fontSize = 10.sp)
-                }
+        Spacer(Modifier.width(6.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Pill(if (s.delay > 0) "${s.delay} ms" else "—", latencyColor(s.delay), mono = true)
+            if (s.cleanLabel.isNotEmpty() && s.cleanLabel != "Unknown") {
+                Pill(if (s.clean >= 0) "${s.clean}" else s.cleanLabel, cleanColor(s.cleanLabel))
             }
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = Pal.muted) }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = Pal.dim) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Connect") }, onClick = { menu = false; onClick() })
                 DropdownMenuItem(text = { Text("Test speed (~0.5 MB)") }, onClick = { menu = false; onSpeed() })
