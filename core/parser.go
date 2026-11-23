@@ -873,5 +873,6 @@ func CloneOutbound(n *Node, tag string) map[string]any {
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
 	m["tag"] = tag
+	applyFragment(m)
 	return m
 }

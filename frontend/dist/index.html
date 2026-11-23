@@ -297,7 +297,7 @@
           <label id="remoteDnsWrap">Remote DNS (DoH through the tunnel)<input data-s="remoteDns" /></label>
           <div class="hint" id="dnsHint"></div>
             <h3>Updates</h3>
-          <label class="check" title="Asks the VeePeeEn releases repo for the newest version shortly after start and every 6 hours (a few KB). Nothing is downloaded until you press Update."><input type="checkbox" data-s="autoUpdateCheck" />Check for updates automatically</label>
+          <label class="check" title="Asks the VeePeeEn releases repo for the newest version shortly after start and every 15 minutes, plus when you switch back to the app (a few KB each, about 0.5 MB a day). Nothing is downloaded until you press Update."><input type="checkbox" data-s="autoUpdateCheck" />Check for updates automatically</label>
           <div class="upd-row"><button class="btn small" id="updCheckBtn" type="button">Check now</button><span class="hint" id="updStatus"></span></div>
           </div>
         </div>
@@ -340,6 +340,12 @@
             <div class="feat-body">
           <label title="Extra domains that should skip the VPN (subdomains included)">Also bypass these domains<textarea data-s="directDomains" rows="2" placeholder="e.g. digikala.com, snapp.ir"></textarea></label>
           <div class="hint">Changes here apply the next time you connect.</div>
+            </div>
+          </details>
+          <details class="feat" id="featFrag">
+            <summary><span class="feat-head"><b>TLS fragment</b><span class="feat-sub">Splits the first TLS packet so filters can't read the server name.</span></span><label class="switch" onclick="event.stopPropagation()"><input type="checkbox" data-s="tlsFragment" /><i></i></label><span class="chev"></span></summary>
+            <div class="feat-body">
+          <div class="hint">Helps TLS configs (VLESS/VMess/Trojan over TLS, CDN configs) that connect then get cut off. Adds a few ms to each new connection; speed afterwards is unchanged. REALITY and UDP protocols (Hysteria2, TUIC) are left alone. Applies to tests and connections, so re-test after turning it on.</div>
             </div>
           </details>
         </div>

@@ -98,6 +98,7 @@ func TestLiveTester(t *testing.T) {
 	}
 	s := core.DefaultSettings()
 	s.MaxDeep = 5
+	s.TLSFragment = os.Getenv("VEEPEEEN_FRAG") != ""
 	s.BatchSize = 100
 	tr := &core.Tester{SB: e, S: s, Log: func(l string) { t.Log(l) }}
 	results, sc := tr.Run(ctx, nodes)
@@ -123,6 +124,7 @@ func TestLiveTester(t *testing.T) {
 		}}
 	cs := core.DefaultSettings()
 	cs.Mode, cs.Port = "proxy", port
+	cs.TLSFragment = s.TLSFragment
 	if err := c.Connect(results[0], cs); err != nil {
 		t.Fatalf("connect: %v", err)
 	}

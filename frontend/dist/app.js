@@ -1292,3 +1292,17 @@ async function init() {
   if (!st.admin && S.settings.mode === "tun") toast("Not running as administrator — TUN mode is unavailable, use Proxy mode or restart as admin", true);
 }
 init();
+
+// Re-check for updates when the window comes back to the front (at most every 2 min, a few KB).
+(() => {
+  let last = Date.now();
+  const recheck = async () => {
+    if (document.hidden || !API || !S.upd || !S.upd.enabled || S.upd.checking || S.upd.downloading) return;
+    if (S.settings && S.settings.autoUpdateCheck === false) return;
+    if (Date.now() - last < 2 * 60 * 1000) return;
+    last = Date.now();
+    try { const u = await API.CheckForUpdates(); if (u) { S.upd = u; renderUpdate(); } } catch (_) {}
+  };
+  window.addEventListener("focus", recheck);
+  document.addEventListener("visibilitychange", recheck);
+})();

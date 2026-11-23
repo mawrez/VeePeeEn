@@ -185,6 +185,7 @@ data class Settings(val raw: JSONObject = JSONObject()) {
     val failoverPool get() = raw.optInt("failoverPool", 5)
     val failoverCheckSec get() = raw.optInt("failoverCheckSec", 45)
     val iranDirect get() = raw.optBoolean("iranDirect")
+    val tlsFragment get() = raw.optBoolean("tlsFragment")
     val directDomains get() = raw.optString("directDomains")
 
     fun with(block: JSONObject.() -> Unit): Settings {

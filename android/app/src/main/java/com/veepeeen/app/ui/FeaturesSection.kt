@@ -226,6 +226,18 @@ fun ConnectivitySection() {
         }
     }
 
+    // ---- TLS fragment ----
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FeatureHeader(
+                "TLS fragment",
+                "Splits the first TLS packet so filters can't read the server name. Helps TLS configs that get cut off. Adds a few ms per new connection; REALITY and UDP protocols are left alone.",
+                s.tlsFragment,
+            ) { on -> save(s) { put("tlsFragment", on) } }
+            Text("Applies to tests and connections. Re-test after turning it on.", color = Pal.dim, fontSize = 11.sp)
+        }
+    }
+
     if (importOpen) {
         var text by remember { mutableStateOf("") }
         AlertDialog(

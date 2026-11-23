@@ -408,6 +408,7 @@ func ConnectConfig(proxy map[string]any, o ConnectOptions) map[string]any {
 			ob[k] = v
 		}
 		ob["tag"] = tag
+		applyFragment(ob)
 		if needDNS {
 			// the server's own domain is resolved with the local (system) DNS, never through the tunnel
 			ob["domain_resolver"] = map[string]any{"server": "local", "strategy": "prefer_ipv4"}

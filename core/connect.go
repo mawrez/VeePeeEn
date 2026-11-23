@@ -266,6 +266,7 @@ func (c *Connector) buildConfig(r *Result, s Settings, apiPort int, secret strin
 // Connect starts a connection through r.
 func (c *Connector) Connect(r *Result, s Settings) error {
 	s.Normalize()
+	SetTLSFragment(s.TLSFragment)
 	c.Disconnect()
 	if s.Mode == "tun" && !IsElevated() {
 		err := fmt.Errorf("TUN mode needs administrator rights: restart VeePeeEn as administrator or switch to Proxy mode")

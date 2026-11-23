@@ -39,7 +39,7 @@ func updateToken() string {
 
 const (
 	updateFirstDelay = 25 * time.Second
-	updateInterval   = 6 * time.Hour
+	updateInterval   = 15 * time.Minute
 )
 
 // UpdateState is pushed to the UI as "update" events.
@@ -77,7 +77,7 @@ func (a *App) updPush(f func(*UpdateState)) {
 	a.emit("update", st)
 }
 
-// updateLoop checks shortly after startup and then every 6h (if auto-check is on). Never downloads.
+// updateLoop checks shortly after startup and then every 15 min (if auto-check is on). Never downloads.
 func (a *App) updateLoop() {
 	a.upd.token = updateToken()
 	a.updPush(func(s *UpdateState) { s.Current, s.Enabled = appVersion, a.upd.token != "" })

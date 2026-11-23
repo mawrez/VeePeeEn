@@ -42,7 +42,8 @@ type Settings struct {
 	IpapiIsKey      string `json:"ipapiIsKey"`      // optional free key: unlocks VPN/proxy/abuser flags
 	ProxyCheckKey   string `json:"proxyCheckKey"`   // optional free key: raises the daily limit
 	Layout          string `json:"layout"`          // compact | full (last chosen UI layout)
-	AutoUpdateCheck bool   `json:"autoUpdateCheck"` // check for app updates on startup + every 6h (never downloads)
+	AutoUpdateCheck bool   `json:"autoUpdateCheck"` // check for app updates on startup + every 15 min (never downloads)
+	TLSFragment     bool   `json:"tlsFragment"`     // split the TLS ClientHello (beats SNI filtering); tests and connections
 
 	// OpenVPN section (Windows only; ignored by Android)
 	Section         string `json:"section"`         // xray | openvpn (last chosen section)
@@ -302,6 +303,7 @@ type StageCounts struct {
 // Run executes the stages on nodes and returns working results sorted by latency.
 func (t *Tester) Run(ctx context.Context, nodes []*Node) ([]*Result, StageCounts) {
 	t.S.Normalize()
+	SetTLSFragment(t.S.TLSFragment)
 	if t.Meter == nil {
 		t.Meter = &Meter{}
 	}

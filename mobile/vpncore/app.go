@@ -23,7 +23,7 @@ import (
 )
 
 // AppVersion is shown in the UI.
-const AppVersion = "1.4.1-android"
+const AppVersion = "1.4.2-android"
 
 // EventSink receives events (name + JSON payload) on Go goroutines; Kotlin posts them to the UI.
 // Names: progress, results, subs, conn, log, test:start, test:done, speed, speed:error, cleanscan, cleanips, warp.
