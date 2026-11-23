@@ -2,9 +2,11 @@ package vpncore
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,5 +135,76 @@ func TestLiveTester(t *testing.T) {
 	c.Disconnect()
 	if c.State().State != "disconnected" {
 		t.Errorf("not disconnected")
+	}
+	// 1.4.0: WARP chain + failover + Iran direct through the same server
+	acc, err := core.RegisterWarp(ctx, "")
+	if err != nil {
+		t.Logf("warp register: %v", err)
+		return
+	}
+	dir, _ := core.EnsureRuleSets(filepath.Join(t.TempDir(), "rules"))
+	c.RuleDir = dir
+	c.Warp = func() *core.WarpAccount { return acc }
+	c.Candidates = func() []*core.Result { return results }
+	c.OnLog = func(l string) { t.Log(l) }
+	cs.WarpChain, cs.WarpFallback, cs.Failover, cs.FailoverPool, cs.IranDirect = true, true, true, 3, true
+	for i, r := range results {
+		if i >= 6 {
+			break
+		}
+		cs.Failover = i%2 == 1
+		if err := c.Connect(r, cs); err != nil {
+			t.Errorf("feature connect: %v", err)
+			continue
+		}
+		time.Sleep(14 * time.Second)
+		st := c.State()
+		t.Logf("failover=%v feature conn via %s (%s): state %s warp=%v exit=%s %s backups=%d latency=%d note=%q", cs.Failover, r.Name, r.Proto, st.State, st.Warp, st.ExitIP, st.ExitCC, st.Backups, st.Latency, st.Note)
+		_ = i
+		c.Disconnect()
+	}
+}
+
+// TestConnectConfigFeatures: WARP chain + failover selector + Iran rule sets must be accepted and start.
+func TestConnectConfigFeatures(t *testing.T) {
+	e := testEngine(t)
+	n, _ := core.ParseLink(sampleVless)
+	b := map[string]any{"type": "trojan", "server": "5.6.7.8", "server_port": 443, "password": "x", "tls": map[string]any{"enabled": true, "server_name": "example.com"}}
+	dir, err := core.EnsureRuleSets(filepath.Join(t.TempDir(), "rules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &core.WarpAccount{PrivateKey: "SHVqHEGI7k2+OQ/oWMmWY2EQObbRQjRBdDPimh0h1WY=", PeerPublic: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", AddrV4: "172.16.0.2", AddrV6: "2606:4700:110:8a36:df92:102a:9602:fa18", Reserved: []int{1, 2, 3}}
+	for _, mode := range []string{"tun", "proxy"} {
+		for _, dnsOn := range []bool{true, false} {
+			cfg := core.ConnectConfig(n.Outbound, core.ConnectOptions{Mode: mode, Port: 10809, TunnelDNS: dnsOn, APIPort: 9090, Secret: "x", Android: true,
+				ServerIPs: []string{"1.2.3.4"}, Backups: []map[string]any{b}, Warp: acc, IranDirect: true, RuleDir: dir, DirectDomains: []string{"example.org"}})
+			if err := e.Check(context.Background(), cfg); err != nil {
+				t.Errorf("feature config (mode=%s tunnelDNS=%v) rejected: %v", mode, dnsOn, err)
+			}
+		}
+	}
+	ports, _ := core.FreePorts(2)
+	cfg := core.ConnectConfig(n.Outbound, core.ConnectOptions{Mode: "proxy", Port: ports[0], TunnelDNS: true, APIPort: ports[1], Secret: "s",
+		Backups: []map[string]any{b}, Warp: acc, IranDirect: true, RuleDir: dir})
+	inst, err := e.Start(cfg, ports[1], "s", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Stop()
+	if err := inst.WaitReady(context.Background(), 3*time.Second); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	for _, sel := range [][2]string{{"proxy", "p1"}, {"exit", "proxy"}} {
+		req, _ := http.NewRequest("PUT", "http://127.0.0.1:"+strconv.Itoa(ports[1])+"/proxies/"+sel[0], strings.NewReader(`{"name":"`+sel[1]+`"}`))
+		req.Header.Set("Authorization", "Bearer s")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Errorf("select %s=%s: %d", sel[0], sel[1], resp.StatusCode)
+		}
 	}
 }

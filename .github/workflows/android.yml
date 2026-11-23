@@ -10,7 +10,7 @@ permissions:
 env:
   SINGBOX_VERSION: "1.14.4"
   GOMOBILE_VERSION: "v0.1.13"
-  GO_TAGS: "with_gvisor,with_quic,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0"
+  GO_TAGS: "with_gvisor,with_quic,with_utls,with_clash_api,with_wireguard,badlinkname,tfogo_checklinkname0"
 
 jobs:
   android:

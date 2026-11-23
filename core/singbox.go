@@ -375,6 +375,17 @@ type ConnectOptions struct {
 	// Android: the TUN comes from the app's VpnService (platform interface). The app itself is
 	// excluded from the VPN by the VpnService, so there are no process rules and no interface binding.
 	Android bool
+
+	// Backups: extra servers for auto-failover. With backups the "proxy" tag becomes a selector over
+	// p0 (the chosen server) and p1..pN; the failover watchdog switches it through the clash API.
+	Backups []map[string]any
+	// Warp: chain a WARP WireGuard tunnel through the proxy (exit = Cloudflare). nil = off.
+	Warp         *WarpAccount
+	WarpEndpoint string
+	// IranDirect: Iranian domains/IPs go direct. RuleDir holds geoip-ir.srs / geosite-ir.srs.
+	IranDirect    bool
+	RuleDir       string
+	DirectDomains []string
 }
 
 // ConnectConfig builds the full config for a live connection through one outbound.
@@ -388,17 +399,48 @@ func ConnectConfig(proxy map[string]any, o ConnectOptions) map[string]any {
 	if o.LogLevel == "" {
 		o.LogLevel = "info"
 	}
-	ob := map[string]any{}
-	for k, v := range proxy {
-		ob[k] = v
-	}
-	ob["tag"] = "proxy"
 	// in-app DNS is needed whenever sing-box must answer DNS itself: tunnel DNS on, or TUN mode
 	// (Windows points the adapter's DNS at the tun, so queries arrive there and must be answered)
 	needDNS := o.TunnelDNS || o.Mode == "tun"
-	if needDNS {
-		// the server's own domain is resolved with the local (system) DNS, never through the tunnel
-		ob["domain_resolver"] = map[string]any{"server": "local", "strategy": "prefer_ipv4"}
+	member := func(src map[string]any, tag string) map[string]any {
+		ob := map[string]any{}
+		for k, v := range src {
+			ob[k] = v
+		}
+		ob["tag"] = tag
+		if needDNS {
+			// the server's own domain is resolved with the local (system) DNS, never through the tunnel
+			ob["domain_resolver"] = map[string]any{"server": "local", "strategy": "prefer_ipv4"}
+		}
+		return ob
+	}
+	var outbounds []any
+	if len(o.Backups) > 0 {
+		tags := []string{"p0"}
+		outbounds = append(outbounds, member(proxy, "p0"))
+		for i, b := range o.Backups {
+			tag := fmt.Sprintf("p%d", i+1)
+			tags = append(tags, tag)
+			outbounds = append(outbounds, member(b, tag))
+		}
+		outbounds = append([]any{map[string]any{
+			"type": "selector", "tag": "proxy", "outbounds": tags, "default": "p0",
+			"interrupt_exist_connections": true,
+		}}, outbounds...)
+	} else {
+		outbounds = append(outbounds, member(proxy, "proxy"))
+	}
+	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
+	// exit: where user traffic finally leaves. "warp" = WARP tunnel carried through the proxy.
+	// With WARP the exit is a selector [warp, proxy] so WARP can be dropped live (no restart) when
+	// the server cannot carry it.
+	exit := "proxy"
+	if o.Warp.Valid() {
+		exit = "exit"
+		outbounds = append(outbounds, map[string]any{
+			"type": "selector", "tag": "exit", "outbounds": []string{"warp", "proxy"}, "default": "warp",
+			"interrupt_exist_connections": true,
+		})
 	}
 
 	listen := "127.0.0.1"
@@ -446,8 +488,22 @@ func ConnectConfig(proxy map[string]any, o ConnectOptions) map[string]any {
 		// belt and braces: traffic to the proxy server itself never re-enters the tunnel
 		rules = append(rules, map[string]any{"ip_cidr": cidrs, "action": "route", "outbound": "direct"})
 	}
-	// explicit use of the local SOCKS/HTTP port always goes through the proxy
-	rules = append(rules, map[string]any{"inbound": []string{"mixed-in"}, "action": "route", "outbound": "proxy"})
+	var ruleSets []any
+	if o.IranDirect && o.RuleDir != "" {
+		ruleSets = []any{
+			map[string]any{"type": "local", "tag": "geosite-ir", "format": "binary", "path": filepath.Join(o.RuleDir, "geosite-ir.srs")},
+			map[string]any{"type": "local", "tag": "geoip-ir", "format": "binary", "path": filepath.Join(o.RuleDir, "geoip-ir.srs")},
+		}
+		rules = append(rules,
+			map[string]any{"domain_suffix": []string{"ir"}, "action": "route", "outbound": "direct"},
+			map[string]any{"rule_set": []string{"geosite-ir", "geoip-ir"}, "action": "route", "outbound": "direct"},
+		)
+	}
+	if len(o.DirectDomains) > 0 {
+		rules = append(rules, map[string]any{"domain_suffix": o.DirectDomains, "action": "route", "outbound": "direct"})
+	}
+	// explicit use of the local SOCKS/HTTP port always goes through the VPN
+	rules = append(rules, map[string]any{"inbound": []string{"mixed-in"}, "action": "route", "outbound": exit})
 	if o.Mode == "tun" && len(o.SelfExe) > 0 && !o.Android {
 		// our own tester traffic (and its sing-box test sidecars) must test the real direct path
 		rules = append(rules, map[string]any{"process_name": o.SelfExe, "action": "route", "outbound": "direct"})
@@ -455,15 +511,31 @@ func ConnectConfig(proxy map[string]any, o ConnectOptions) map[string]any {
 
 	route := map[string]any{
 		"rules":                 rules,
-		"final":                 "proxy",
+		"final":                 exit,
 		"auto_detect_interface": !o.Android,
+	}
+	if len(ruleSets) > 0 {
+		route["rule_set"] = ruleSets
 	}
 	cfg := map[string]any{
 		"log":          map[string]any{"level": o.LogLevel, "timestamp": true},
 		"inbounds":     inbounds,
-		"outbounds":    []any{ob, map[string]any{"type": "direct", "tag": "direct"}},
+		"outbounds":    outbounds,
 		"route":        route,
 		"experimental": clashAPI(o.APIPort, o.Secret),
+	}
+	if exit == "exit" {
+		cfg["endpoints"] = []any{warpEndpoint(o.Warp, o.WarpEndpoint, "proxy")}
+	}
+	// Iranian / user-listed direct domains are resolved by the system resolver, not DoH via the VPN
+	var dnsRules []any
+	if o.IranDirect && len(ruleSets) > 0 {
+		dnsRules = append(dnsRules,
+			map[string]any{"domain_suffix": []string{"ir"}, "action": "route", "server": "local"},
+			map[string]any{"rule_set": []string{"geosite-ir"}, "action": "route", "server": "local"})
+	}
+	if len(o.DirectDomains) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": o.DirectDomains, "action": "route", "server": "local"})
 	}
 	switch {
 	case o.TunnelDNS:
@@ -476,6 +548,9 @@ func ConnectConfig(proxy map[string]any, o ConnectOptions) map[string]any {
 			},
 			"final":    "remote",
 			"strategy": "ipv4_only",
+		}
+		if len(dnsRules) > 0 {
+			cfg["dns"].(map[string]any)["rules"] = dnsRules
 		}
 	case o.Mode == "tun":
 		// tunnel DNS off in TUN: queries that land on the adapter are relayed to the system's own

@@ -24,7 +24,10 @@ type Node struct {
 	UDP      bool           `json:"udp"` // QUIC/UDP based transport (hy2, tuic) - TCP pre-filter does not apply
 	Outbound map[string]any `json:"outbound"`
 	Sources  []string       `json:"sources,omitempty"` // subscription names this server came from
-	Key      string         `json:"-"`
+	// OrigServer is set when the clean-IP feature pointed this CDN config at a Cloudflare edge IP
+	// (Server/Outbound then hold the edge IP; OrigServer the config's own address).
+	OrigServer string `json:"origServer,omitempty"`
+	Key        string `json:"-"`
 }
 
 // ParseStats counts what happened while parsing.

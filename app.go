@@ -17,7 +17,7 @@ import (
 	"veepeeen/core"
 )
 
-const appVersion = "1.3.2"
+const appVersion = "1.4.0"
 
 // App is bound to the frontend (window.go.main.App.*).
 type App struct {
@@ -47,6 +47,8 @@ type App struct {
 	upd updater
 
 	ov *ovpnMgr // OpenVPN section (app_ovpn.go)
+
+	feat *core.Features // WARP account + clean Cloudflare IPs (1.4.0)
 }
 
 // NewApp creates the app.
@@ -89,6 +91,18 @@ func (a *App) startup(ctx context.Context) {
 	a.conn = &core.Connector{SB: a.sb, Store: st, SelfNames: []string{"VeePeeEn.exe", "sing-box.exe"},
 		OnState: func(s core.ConnState) { a.emit("conn", s) },
 		OnLog:   func(l string) { a.log("%s", l) },
+	}
+	a.feat = &core.Features{Store: st, Log: func(l string) { a.log("%s", l) }, Emit: a.emit, ProxyURL: a.conn.ProxyURL}
+	if dir, err := core.EnsureRuleSets(st.Path("rules")); err == nil {
+		a.conn.RuleDir = dir
+	} else {
+		a.log("Iran rule sets unavailable: %v", err)
+	}
+	a.conn.Warp = a.feat.Warp
+	a.conn.Candidates = func() []*core.Result {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return append([]*core.Result{}, a.results...)
 	}
 	if msg := a.conn.RecoverAfterCrash(); msg != "" {
 		a.log("%s", msg)
@@ -168,18 +182,21 @@ func (a *App) flushLoop() {
 
 // State is everything the UI needs on load.
 type State struct {
-	Version  string              `json:"version"`
-	SingBox  string              `json:"singbox"`
-	DataDir  string              `json:"dataDir"`
-	Admin    bool                `json:"admin"`
-	Settings core.Settings       `json:"settings"`
-	Subs     []core.Subscription `json:"subs"`
-	Results  []*core.Result      `json:"results"`
-	Conn     core.ConnState      `json:"conn"`
-	Testing  bool                `json:"testing"`
-	Logs     []string            `json:"logs"`
-	TestURLs []string            `json:"testUrls"`
-	Update   UpdateState         `json:"update"`
+	Version  string                 `json:"version"`
+	SingBox  string                 `json:"singbox"`
+	DataDir  string                 `json:"dataDir"`
+	Admin    bool                   `json:"admin"`
+	Settings core.Settings          `json:"settings"`
+	Subs     []core.Subscription    `json:"subs"`
+	Results  []*core.Result         `json:"results"`
+	Conn     core.ConnState         `json:"conn"`
+	Testing  bool                   `json:"testing"`
+	Logs     []string               `json:"logs"`
+	TestURLs []string               `json:"testUrls"`
+	Update   UpdateState            `json:"update"`
+	Warp     core.WarpInfo          `json:"warp"`
+	CleanIPs core.CleanIPState      `json:"cleanIps"`
+	Scan     core.CleanScanProgress `json:"cleanScan"`
 }
 
 // GetState returns the full UI state.
@@ -193,7 +210,8 @@ func (a *App) GetState() State {
 	testing := a.testing
 	a.testMu.Unlock()
 	return State{Version: appVersion, SingBox: a.sb.Version(), DataDir: a.store.Dir, Admin: core.IsElevated(),
-		Settings: a.settings, Subs: a.subs, Results: a.results, Conn: a.conn.State(), Testing: testing, Logs: logs, TestURLs: core.TestURLChoices, Update: a.updState()}
+		Settings: a.settings, Subs: a.subs, Results: a.results, Conn: a.conn.State(), Testing: testing, Logs: logs, TestURLs: core.TestURLChoices, Update: a.updState(),
+		Warp: a.feat.WarpInfo(), CleanIPs: a.feat.CleanState(), Scan: a.feat.ScanProgress()}
 }
 
 // SaveSettings persists settings.
@@ -408,10 +426,11 @@ func (a *App) startTest(nodes []*core.Node) error {
 		} else {
 			a.emit("progress", core.Progress{Stage: "parse", Done: len(nodes), Total: len(nodes), Alive: len(nodes), Message: "re-testing previous results"})
 		}
-		a.emit("test:start", len(nodes))
 		a.mu.Lock()
 		s := a.settings
 		a.mu.Unlock()
+		a.feat.PrepareNodes(ctx, nodes, s)
+		a.emit("test:start", len(nodes))
 		tester := &core.Tester{SB: a.sb, S: s, Meter: meter,
 			Emit: func(p core.Progress) { a.emit("progress", p) },
 			Log:  func(l string) { a.log("%s", l) },
@@ -757,4 +776,34 @@ func (a *App) ClearLogs() {
 	a.logMu.Lock()
 	a.logs = nil
 	a.logMu.Unlock()
+}
+
+// ---------- connectivity features (1.4.0) ----------
+
+// SetupWarp registers a free Cloudflare WARP account (~5 KB).
+func (a *App) SetupWarp() (core.WarpInfo, error) { return a.feat.SetupWarp() }
+
+// ImportWarp saves a pasted WireGuard / WARP+ config.
+func (a *App) ImportWarp(text string) (core.WarpInfo, error) { return a.feat.ImportWarp(text) }
+
+// ResetWarp forgets the WARP account.
+func (a *App) ResetWarp() core.WarpInfo { return a.feat.ResetWarp() }
+
+// StartCleanScan probes Cloudflare edge IPs from this network (data estimate shown in the UI first).
+func (a *App) StartCleanScan() error {
+	a.mu.Lock()
+	s := a.settings
+	a.mu.Unlock()
+	return a.feat.StartCleanScan(s, 32)
+}
+
+// CancelCleanScan stops a scan.
+func (a *App) CancelCleanScan() { a.feat.CancelCleanScan() }
+
+// CleanScanEstimate is the most a scan with the current settings can use, in bytes.
+func (a *App) CleanScanEstimate() int64 {
+	a.mu.Lock()
+	s := a.settings
+	a.mu.Unlock()
+	return core.ScanEstimate(s.CleanIPSample + len(core.ParseIPList(s.CleanIPList)))
 }

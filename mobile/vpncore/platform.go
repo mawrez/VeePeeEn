@@ -193,19 +193,25 @@ func (p *platform) CreateBridge(options adapter.BridgeOptions) (adapter.BridgeSe
 	return nil, os.ErrInvalid
 }
 
-// staticMonitor is a do-nothing default-interface monitor. sing-box only needs a real one for
-// auto_detect_interface / interface binding, which we never use on Android.
+// staticMonitor is a minimal default-interface monitor. We never bind to an interface on Android
+// (auto_detect_interface is off and VeePeeEn is excluded from its own VPN), but sing-box's network
+// manager *pauses* the network when there is no default interface, which silently breaks every UDP
+// flow through a proxy outbound (WARP chaining, QUIC, UDP games/calls). So it always reports a
+// placeholder interface. Verified 2026-11-23: with nil, WARP-over-proxy never handshakes; with
+// this, it does.
 type staticMonitor struct {
 	mu        sync.Mutex
 	callbacks list.List[tun.DefaultInterfaceUpdateCallback]
 	mine      []string
 }
 
-func (m *staticMonitor) Start() error                         { return nil }
-func (m *staticMonitor) Close() error                         { return nil }
-func (m *staticMonitor) DefaultInterface() *control.Interface { return nil }
-func (m *staticMonitor) OverrideAndroidVPN() bool             { return false }
-func (m *staticMonitor) AndroidVPNEnabled() bool              { return false }
+func (m *staticMonitor) Start() error { return nil }
+func (m *staticMonitor) Close() error { return nil }
+func (m *staticMonitor) DefaultInterface() *control.Interface {
+	return &control.Interface{Index: 1, MTU: 1500, Name: "android-default"}
+}
+func (m *staticMonitor) OverrideAndroidVPN() bool { return false }
+func (m *staticMonitor) AndroidVPNEnabled() bool  { return false }
 func (m *staticMonitor) RegisterCallback(cb tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
 	m.mu.Lock()
 	defer m.mu.Unlock()

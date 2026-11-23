@@ -23,10 +23,10 @@ import (
 )
 
 // AppVersion is shown in the UI.
-const AppVersion = "1.3.2-android"
+const AppVersion = "1.4.0-android"
 
 // EventSink receives events (name + JSON payload) on Go goroutines; Kotlin posts them to the UI.
-// Names: progress, results, subs, conn, log, test:start, test:done, speed, speed:error.
+// Names: progress, results, subs, conn, log, test:start, test:done, speed, speed:error, cleanscan, cleanips, warp.
 type EventSink interface {
 	OnEvent(name string, data string)
 }
@@ -59,6 +59,8 @@ type app struct {
 	speedMu     sync.Mutex
 	speedCancel context.CancelFunc
 	speedLast   core.SpeedProgress
+
+	feat *core.Features
 }
 
 var (
@@ -125,6 +127,16 @@ func Init(dataDir string, sink EventSink) error {
 	a.conn = &core.Connector{SB: a.vpnEng, Store: a.store, Android: true,
 		OnState: func(s core.ConnState) { a.emit("conn", s) },
 		OnLog:   func(l string) { a.log("%s", l) },
+	}
+	a.feat = &core.Features{Store: a.store, Log: func(l string) { a.log("%s", l) }, Emit: a.emit, ProxyURL: a.proxyURL}
+	if dir, err := core.EnsureRuleSets(filepath.Join(dataDir, "rules")); err == nil {
+		a.conn.RuleDir = dir
+	}
+	a.conn.Warp = a.feat.Warp
+	a.conn.Candidates = func() []*core.Result {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return append([]*core.Result{}, a.results...)
 	}
 	a.settings = core.DefaultSettings()
 	a.settings.TCPConcurrency, a.settings.BatchSize = 128, 100
@@ -256,6 +268,7 @@ func Call(method string, args string) (out string, err error) {
 		IDs       []string        `json:"ids"`
 		OnlyClean bool            `json:"onlyClean"`
 		Settings  json.RawMessage `json:"settings"`
+		Text      string          `json:"text"`
 	}
 	if args != "" {
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
@@ -324,6 +337,28 @@ func Call(method string, args string) (out string, err error) {
 		res = r
 	case "export":
 		res, err = a.export(in.OnlyClean)
+	case "setupWarp":
+		res, err = a.feat.SetupWarp()
+	case "importWarp":
+		res, err = a.feat.ImportWarp(in.Text)
+	case "resetWarp":
+		res = a.feat.ResetWarp()
+	case "startCleanScan":
+		a.mu.Lock()
+		s := a.settings
+		a.mu.Unlock()
+		conc := 32
+		if runtime.GOARCH == "arm" || runtime.GOARCH == "386" {
+			conc = 16
+		}
+		err = a.feat.StartCleanScan(s, conc)
+	case "cancelCleanScan":
+		a.feat.CancelCleanScan()
+	case "cleanEstimate":
+		a.mu.Lock()
+		s := a.settings
+		a.mu.Unlock()
+		res = core.ScanEstimate(s.CleanIPSample + len(core.ParseIPList(s.CleanIPList)))
 	case "clearLogs":
 		a.logMu.Lock()
 		a.logs = nil
@@ -400,16 +435,19 @@ func ConnState() string {
 // ---------------- state & settings ----------------
 
 type stateView struct {
-	Version  string              `json:"version"`
-	SingBox  string              `json:"singbox"`
-	DataDir  string              `json:"dataDir"`
-	Settings core.Settings       `json:"settings"`
-	Subs     []core.Subscription `json:"subs"`
-	Results  []view              `json:"results"`
-	Conn     core.ConnState      `json:"conn"`
-	Testing  bool                `json:"testing"`
-	Speed    core.SpeedProgress  `json:"speed"`
-	Overhead int                 `json:"speedOverhead"`
+	Version  string                 `json:"version"`
+	SingBox  string                 `json:"singbox"`
+	DataDir  string                 `json:"dataDir"`
+	Settings core.Settings          `json:"settings"`
+	Subs     []core.Subscription    `json:"subs"`
+	Results  []view                 `json:"results"`
+	Conn     core.ConnState         `json:"conn"`
+	Testing  bool                   `json:"testing"`
+	Speed    core.SpeedProgress     `json:"speed"`
+	Overhead int                    `json:"speedOverhead"`
+	Warp     core.WarpInfo          `json:"warp"`
+	CleanIPs core.CleanIPState      `json:"cleanIps"`
+	Scan     core.CleanScanProgress `json:"cleanScan"`
 }
 
 func (a *app) state() stateView {
@@ -424,7 +462,7 @@ func (a *app) state() stateView {
 	defer a.mu.Unlock()
 	return stateView{Version: AppVersion, SingBox: a.testEng.Version(), DataDir: a.store.Dir, Settings: a.settings,
 		Subs: a.subs, Results: views(a.results), Conn: a.conn.State(), Testing: testing, Speed: sp,
-		Overhead: core.SpeedOverheadEstimate}
+		Overhead: core.SpeedOverheadEstimate, Warp: a.feat.WarpInfo(), CleanIPs: a.feat.CleanState(), Scan: a.feat.ScanProgress()}
 }
 
 func (a *app) saveSettings(s core.Settings) core.Settings {
@@ -638,10 +676,11 @@ func (a *app) startTest(nodes []*core.Node) error {
 		} else {
 			a.emit("progress", core.Progress{Stage: "parse", Done: len(nodes), Total: len(nodes), Alive: len(nodes), Message: "re-testing previous results"})
 		}
-		a.emit("test:start", len(nodes))
 		a.mu.Lock()
 		s := a.settings
 		a.mu.Unlock()
+		a.feat.PrepareNodes(ctx, nodes, s)
+		a.emit("test:start", len(nodes))
 		tester := &core.Tester{SB: a.testEng, S: s, Meter: meter,
 			Emit: func(p core.Progress) { a.emit("progress", p) },
 			Log:  func(l string) { a.log("%s", l) },

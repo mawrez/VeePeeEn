@@ -14,7 +14,7 @@ import (
 )
 
 // SettingsVersion bumps when defaults change in a way old saved settings should pick up.
-const SettingsVersion = 5
+const SettingsVersion = 6
 
 // Settings are user-tunable knobs (persisted).
 type Settings struct {
@@ -51,6 +51,20 @@ type Settings struct {
 	OvpnConcurrency int    `json:"ovpnConcurrency"` // probes in flight
 	OvpnMaxAgeMin   int    `json:"ovpnMaxAgeMin"`   // re-download server lists older than this on "Test all"
 	OvpnLegacyTLS   bool   `json:"ovpnLegacyTls"`   // tls-cipher DEFAULT:@SECLEVEL=0 for old (VPN Gate / CBC) servers
+
+	// Connectivity features (1.4.0). All off by default; each is the user's choice.
+	WarpChain        bool   `json:"warpChain"`        // server -> Cloudflare WARP -> internet (clean Cloudflare exit IP)
+	WarpEndpoint     string `json:"warpEndpoint"`     // WARP peer host:port ("" = 162.159.192.1:2408)
+	WarpFallback     bool   `json:"warpFallback"`     // if WARP does not come up through a server, stay connected without it
+	CleanIP          bool   `json:"cleanIp"`          // point Cloudflare-fronted configs at scanned/custom clean edge IPs
+	CleanIPList      string `json:"cleanIpList"`      // user's own edge IPs (used before scanned ones)
+	CleanIPSample    int    `json:"cleanIpSample"`    // edge IPs probed per scan
+	CleanIPUse       int    `json:"cleanIpUse"`       // how many of the best IPs to spread configs over
+	Failover         bool   `json:"failover"`         // switch to a backup server when the live one stops answering
+	FailoverPool     int    `json:"failoverPool"`     // backups kept ready (best tested servers)
+	FailoverCheckSec int    `json:"failoverCheckSec"` // health check interval (skipped while traffic is flowing)
+	IranDirect       bool   `json:"iranDirect"`       // Iranian domains + IPs bypass the VPN
+	DirectDomains    string `json:"directDomains"`    // extra domains that bypass the VPN
 }
 
 // TestURLChoices are offered in the UI.
@@ -65,6 +79,7 @@ func DefaultSettings() Settings {
 		SpeedBytes: 512 * 1024, SpeedTimeoutSec: 8, FraudCheck: true, Port: 10809, Mode: "tun",
 		TunnelDNS: true, RemoteDNS: "1.1.1.1", Layout: "compact", AutoUpdateCheck: true,
 		Section: "xray", OvpnDriver: "auto", OvpnTimeoutMs: 3500, OvpnConcurrency: 32, OvpnMaxAgeMin: 30, OvpnLegacyTLS: true,
+		WarpFallback: true, CleanIPSample: 200, CleanIPUse: 5, FailoverPool: 5, FailoverCheckSec: 45,
 	}
 }
 
@@ -95,6 +110,11 @@ func (s *Settings) Migrate() {
 		// v5: OpenVPN section
 		s.Section, s.OvpnDriver, s.OvpnLegacyTLS = d.Section, d.OvpnDriver, d.OvpnLegacyTLS
 		s.OvpnTimeoutMs, s.OvpnConcurrency, s.OvpnMaxAgeMin = d.OvpnTimeoutMs, d.OvpnConcurrency, d.OvpnMaxAgeMin
+	}
+	if s.Ver < 6 {
+		// v6: connectivity features (all start off; only their knobs get defaults)
+		s.WarpFallback, s.CleanIPSample, s.CleanIPUse = d.WarpFallback, d.CleanIPSample, d.CleanIPUse
+		s.FailoverPool, s.FailoverCheckSec = d.FailoverPool, d.FailoverCheckSec
 	}
 	s.Ver = SettingsVersion
 }
@@ -165,6 +185,22 @@ func (s *Settings) Normalize() {
 	if s.OvpnMaxAgeMin <= 0 {
 		s.OvpnMaxAgeMin = d.OvpnMaxAgeMin
 	}
+	if s.CleanIPSample <= 0 {
+		s.CleanIPSample = d.CleanIPSample
+	}
+	if s.CleanIPSample > 2000 {
+		s.CleanIPSample = 2000
+	}
+	if s.CleanIPUse <= 0 || s.CleanIPUse > 30 {
+		s.CleanIPUse = d.CleanIPUse
+	}
+	if s.FailoverPool <= 0 || s.FailoverPool > 20 {
+		s.FailoverPool = d.FailoverPool
+	}
+	if s.FailoverCheckSec < 10 || s.FailoverCheckSec > 600 {
+		s.FailoverCheckSec = d.FailoverCheckSec
+	}
+	s.WarpEndpoint = strings.TrimSpace(s.WarpEndpoint)
 	s.Ver = SettingsVersion
 }
 

@@ -33,6 +33,9 @@ object Core : EventSink {
     val logs = MutableStateFlow<List<String>>(emptyList())
     val lastRun = MutableStateFlow("")
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val warp = MutableStateFlow(WarpInfo())
+    val cleanIps = MutableStateFlow(CleanIps())
+    val cleanScan = MutableStateFlow(CleanScan())
 
     @Volatile var version = ""
     @Volatile var singbox = ""
@@ -93,6 +96,9 @@ object Core : EventSink {
                     }
                 }
                 "speed" -> speed.value = SpeedProg.from(JSONObject(data))
+                "warp" -> warp.value = WarpInfo.from(JSONObject(data))
+                "cleanscan" -> cleanScan.value = CleanScan.from(JSONObject(data))
+                "cleanips" -> cleanIps.value = CleanIps.from(JSONObject(data))
                 "speed:error" -> toast("Speed test failed: " + JSONArray("[$data]").getString(0))
             }
         } catch (_: Throwable) {
@@ -136,6 +142,9 @@ object Core : EventSink {
             o.optJSONObject("conn")?.let { conn.value = Conn.from(it) }
             testing.value = o.optBoolean("testing")
             o.optJSONObject("speed")?.let { speed.value = SpeedProg.from(it) }
+            o.optJSONObject("warp")?.let { warp.value = WarpInfo.from(it) }
+            o.optJSONObject("cleanIps")?.let { cleanIps.value = CleanIps.from(it) }
+            o.optJSONObject("cleanScan")?.let { cleanScan.value = CleanScan.from(it) }
         }
     }
 
@@ -147,11 +156,12 @@ object Core : EventSink {
         }
     }
 
-    fun saveSettings(s: Settings) {
+    fun saveSettings(s: Settings, quiet: Boolean = false) {
+        if (quiet) settings.value = s
         fire("saveSettings", JSONObject().put("settings", s.raw)) { r ->
             if (r != null) {
                 settings.value = Settings(JSONObject(r))
-                toast("Settings saved")
+                if (!quiet) toast("Settings saved")
             }
         }
     }

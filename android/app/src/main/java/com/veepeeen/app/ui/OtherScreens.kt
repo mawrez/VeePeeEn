@@ -185,6 +185,8 @@ fun SettingsScreen() {
                 }
             }
         }
+        ConnectivitySection()
+        Text("TESTING & MORE", style = captionStyle, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         Panel {
             Column {
                 Text("Testing", fontWeight = FontWeight.SemiBold)

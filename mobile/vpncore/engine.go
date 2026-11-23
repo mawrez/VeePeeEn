@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	box "github.com/sagernet/sing-box"
@@ -50,16 +52,32 @@ func (e *inprocEngine) baseContext() context.Context {
 	return ctx
 }
 
-func (e *inprocEngine) parse(ctx context.Context, cfg any) (option.Options, error) {
+var cacheSeq atomic.Int64
+
+// parse decodes cfg. sing-box always opens a cache file when a PlatformLogWriter is set, and that
+// file remembers selector choices across boxes: a WARP fallback or a failover switch would then
+// carry over to the next connection (even to a different server). Every box therefore gets its
+// own throw-away cache file, returned so the caller can delete it.
+func (e *inprocEngine) parse(ctx context.Context, cfg any) (option.Options, string, error) {
 	b, err := json.Marshal(cfg)
 	if err != nil {
-		return option.Options{}, err
+		return option.Options{}, "", err
 	}
 	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, b)
 	if err != nil {
-		return option.Options{}, fmt.Errorf("decode config: %w", err)
+		return option.Options{}, "", fmt.Errorf("decode config: %w", err)
 	}
-	return opts, nil
+	dir := e.tmpDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	path := filepath.Join(dir, fmt.Sprintf("sbcache-%d-%d.db", os.Getpid(), cacheSeq.Add(1)))
+	_ = os.Remove(path)
+	if opts.Experimental == nil {
+		opts.Experimental = &option.ExperimentalOptions{}
+	}
+	opts.Experimental.CacheFile = &option.CacheFileOptions{Path: path}
+	return opts, path, nil
 }
 
 // Check builds (but does not start) a box from cfg, like `sing-box check`.
@@ -71,10 +89,11 @@ func (e *inprocEngine) Check(ctx context.Context, cfg any) (err error) {
 	}()
 	bctx, cancel := context.WithCancel(e.baseContext())
 	defer cancel()
-	opts, err := e.parse(bctx, cfg)
+	opts, cachePath, err := e.parse(bctx, cfg)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(cachePath)
 	instance, err := box.New(box.Options{Context: bctx, Options: opts, PlatformLogWriter: discardWriter{}})
 	if err != nil {
 		return err
@@ -97,11 +116,12 @@ func (e *inprocEngine) Start(cfg map[string]any, apiPort int, secret string, onL
 		}()
 		bctx, cancel := context.WithCancel(e.baseContext())
 		inst.cancel = cancel
-		opts, err := e.parse(bctx, cfg)
+		opts, cachePath, err := e.parse(bctx, cfg)
 		if err != nil {
 			inst.startErr = err
 			return
 		}
+		inst.cachePath = cachePath
 		b, err := box.New(box.Options{Context: bctx, Options: opts, PlatformLogWriter: inst})
 		if err != nil {
 			inst.startErr = err
@@ -118,6 +138,9 @@ func (e *inprocEngine) Start(cfg map[string]any, apiPort int, secret string, onL
 		if inst.cancel != nil {
 			inst.cancel()
 		}
+		if inst.cachePath != "" {
+			_ = os.Remove(inst.cachePath)
+		}
 		inst.closeDone()
 	}
 	return inst, nil
@@ -129,12 +152,13 @@ func (discardWriter) WriteMessage(level log.Level, message string) {}
 
 // instance is one running in-process box.
 type instance struct {
-	box      *box.Box
-	cancel   context.CancelFunc
-	startErr error
-	apiPort  int
-	secret   string
-	onLog    func(string)
+	box       *box.Box
+	cancel    context.CancelFunc
+	cachePath string
+	startErr  error
+	apiPort   int
+	secret    string
+	onLog     func(string)
 
 	mu       sync.Mutex
 	tail     []string
@@ -186,6 +210,9 @@ func (i *instance) Stop() {
 		}
 		if i.cancel != nil {
 			i.cancel()
+		}
+		if i.cachePath != "" {
+			_ = os.Remove(i.cachePath)
 		}
 		i.closeDone()
 	})

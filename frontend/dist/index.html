@@ -29,6 +29,7 @@
       <div class="conn-state" id="cState">Disconnected</div>
       <div class="cv-server" id="cServer">Pick a server below or tap to connect the best</div>
       <div class="cv-chips"><span class="chip-lat" id="cLat">— ms</span><span id="cClean"></span><span class="cv-rate" id="cRate"></span></div>
+      <div class="feat-chips" id="cFeat"></div>
     </div>
     <div class="seg cv-seg" id="cModeSeg">
       <button data-mode="tun">TUN · all apps</button>
@@ -78,6 +79,7 @@
           <div class="conn-info">
             <div class="conn-state" id="connState">Disconnected</div>
             <div class="conn-server" id="connServer">Pick a server or let Auto choose the best</div>
+            <div class="feat-chips" id="connFeat"></div>
             <div class="conn-meta">
               <div class="seg" id="modeSeg">
                 <button data-mode="tun" class="on">TUN · all apps</button>
@@ -288,6 +290,40 @@
           <h3>Updates</h3>
           <label class="check" title="Asks the VeePeeEn releases repo for the newest version shortly after start and every 6 hours (a few KB). Nothing is downloaded until you press Update."><input type="checkbox" data-s="autoUpdateCheck" />Check for updates automatically</label>
           <div class="upd-row"><button class="btn small" id="updCheckBtn" type="button">Check now</button><span class="hint" id="updStatus"></span></div>
+        </div>
+        <div class="set-card feat-card">
+          <h3>Clean exit · Cloudflare WARP</h3>
+          <div class="hint">Your traffic goes server → WARP → internet, so sites see a clean Cloudflare IP instead of the free server's. Needs a server that relays UDP; adds ~30–80 ms. Off until you turn it on.</div>
+          <div class="feat-status" id="warpInfo"></div>
+          <div class="btn-row wrap"><button class="btn small" id="warpSetupBtn" type="button">Set up free WARP (~5 KB)</button><button class="btn small" id="warpImportBtn" type="button">Import WireGuard / WARP+ config</button><button class="btn small ghost" id="warpResetBtn" type="button">Remove</button></div>
+          <div class="hidden" id="warpImportBox"><textarea id="warpConf" rows="6" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 172.16.0.2/32&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = …"></textarea><div class="btn-row"><button class="btn small primary" id="warpConfSave" type="button">Save config</button></div></div>
+          <label class="check"><input type="checkbox" data-s="warpChain" />Chain every connection through WARP</label>
+          <label class="check" title="If WARP can't start through the chosen server (usually because it doesn't relay UDP), keep the connection up without WARP instead of failing."><input type="checkbox" data-s="warpFallback" />If WARP fails on a server, stay connected without it</label>
+          <label title="Reached from the proxy server, not from your network. Leave empty for 162.159.192.1:2408. Other WARP ports: 500, 1701, 4500.">WARP endpoint (optional)<input data-s="warpEndpoint" placeholder="162.159.192.1:2408" /></label>
+
+          <h3>Clean Cloudflare IPs</h3>
+          <div class="hint">Many free configs ride Cloudflare's CDN. The scan finds the Cloudflare IPs that are fastest from your network; tests and connections then use them for those configs. The scan only runs when you press it.</div>
+          <label class="check"><input type="checkbox" data-s="cleanIp" />Use clean IPs for Cloudflare-fronted configs</label>
+          <div class="two">
+            <label>IPs to probe per scan<input type="number" data-s="cleanIpSample" min="20" max="2000" /></label>
+            <label title="Configs are spread over this many of the best IPs">Use the best<input type="number" data-s="cleanIpUse" min="1" max="30" /></label>
+          </div>
+          <label title="Your own clean IPs, one per line or comma separated. Used before scanned ones and also re-checked by the scan.">Your own IPs (optional)<textarea data-s="cleanIpList" rows="2" placeholder="e.g. 104.17.10.20, 172.67.1.2"></textarea></label>
+          <div class="upd-row"><button class="btn small" id="cleanScanBtn" type="button">Scan</button><span class="hint" id="cleanScanInfo"></span></div>
+          <div class="clean-list" id="cleanList"></div>
+
+          <h3>Auto-failover</h3>
+          <label class="check"><input type="checkbox" data-s="failover" />Switch to a backup server if the current one dies</label>
+          <div class="two">
+            <label title="Best tested servers kept ready inside the connection">Backups<input type="number" data-s="failoverPool" min="1" max="20" /></label>
+            <label title="Only checks when no data is flowing, so an active connection costs nothing extra">Check every (s)<input type="number" data-s="failoverCheckSec" min="10" max="600" /></label>
+          </div>
+          <div class="hint">Switches live without dropping the VPN. You'll see a note on the connection card and in Logs.</div>
+
+          <h3>Iran direct</h3>
+          <label class="check" title="Iranian sites (.ir and a bundled list of Iranian domains and IP ranges) go directly, not through the VPN. Saves data, keeps them fast, and avoids Iranian services that block foreign IPs."><input type="checkbox" data-s="iranDirect" />Send Iranian sites directly (bypass the VPN)</label>
+          <label title="Extra domains that should skip the VPN (subdomains included)">Also bypass these domains<textarea data-s="directDomains" rows="2" placeholder="e.g. digikala.com, snapp.ir"></textarea></label>
+          <div class="hint">Changes here apply the next time you connect.</div>
         </div>
         <div class="set-card">
           <h3>Stage 1 · TCP pre-filter</h3>

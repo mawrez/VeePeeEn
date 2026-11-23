@@ -16,6 +16,15 @@ Built on [sing-box](https://github.com/SagerNet/sing-box) 1.14.4 and (Windows Op
 - **Censorship-aware**: `raw.githubusercontent.com` subscriptions fall back to jsDelivr automatically.
 - **Tunnel DNS toggle**; server domains always resolve with system DNS.
 
+### Connectivity features (1.4.0, all opt-in)
+
+- **Clean exit via Cloudflare WARP**: server → WARP → internet, so sites see a clean Cloudflare IP. Free account set up in-app, or import a WireGuard / WARP+ config. Drops WARP live if a server can't carry it.
+- **Clean Cloudflare IPs**: an on-demand scanner finds the Cloudflare edge IPs fastest from your network and uses them for CDN-fronted configs.
+- **Auto-failover**: the best tested servers stay ready inside the connection; if yours dies it switches live, without dropping the VPN.
+- **Iran-direct routing**: Iranian sites and IP ranges (bundled rule sets) plus your own domains bypass the VPN.
+
+**Full documentation: [docs/](docs/README.md)** — architecture, the testing pipeline, connection and DNS, the connectivity features, Android internals, building and releasing, troubleshooting.
+
 ### OpenVPN section (Windows, 1.3.0+)
 
 A separate tab (full view: **OpenVPN** in the sidebar; compact view: the **V2Ray / Xray | OpenVPN** switch) with its own list, sources, tester and connection. Only one connection type is active at a time: connecting OpenVPN stops sing-box/TUN and restores the system proxy, and connecting a v2ray server stops OpenVPN.

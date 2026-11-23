@@ -344,6 +344,7 @@ private fun ConnectionPanel(c: Conn, haveServers: Boolean, onConnect: (String) -
                     color = Pal.dim, fontSize = 11.sp,
                 )
             }
+            if (c.connected || c.busy) FeatureChips(c)
             Spacer(Modifier.height(4.dp))
         }
     }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,15 @@ type ConnState struct {
 	Down        int64  `json:"down"` // bytes/s
 	TotalUp     int64  `json:"totalUp"`
 	TotalDown   int64  `json:"totalDown"`
+	// 1.4.0 connectivity
+	Warp       bool   `json:"warp"`             // traffic leaves through Cloudflare WARP
+	ExitIP     string `json:"exitIp,omitempty"` // what websites see
+	ExitCC     string `json:"exitCc,omitempty"`
+	Backups    int    `json:"backups"`  // failover servers kept ready
+	Switches   int    `json:"switches"` // failovers done in this session
+	IranDirect bool   `json:"iranDirect"`
+	CleanIP    string `json:"cleanIp,omitempty"` // Cloudflare edge IP used (clean-IP feature)
+	Note       string `json:"note,omitempty"`    // e.g. why WARP was dropped
 }
 
 // RuntimeState is persisted for crash recovery.
@@ -43,6 +53,11 @@ type Connector struct {
 	OnLog     func(string)
 	SelfNames []string
 	Android   bool // build the TUN config for an Android VpnService (platform TUN, no process rules)
+	// RuleDir holds the bundled Iran rule sets (EnsureRuleSets). Warp returns the saved WARP account.
+	// Candidates returns the latest tested servers, best first (failover backups come from it).
+	RuleDir    string
+	Warp       func() *WarpAccount
+	Candidates func() []*Result
 
 	mu     sync.Mutex
 	proc   Instance
@@ -106,10 +121,41 @@ func resolveServer(host string) []string {
 
 // BuildConfig returns the config Connect would use (also used by the headless check).
 func (c *Connector) BuildConfig(r *Result, s Settings, apiPort int, secret string) map[string]any {
-	return ConnectConfig(r.Outbound, ConnectOptions{
+	cfg, _ := c.buildConfig(r, s, apiPort, secret)
+	return cfg
+}
+
+func (c *Connector) buildConfig(r *Result, s Settings, apiPort int, secret string) (map[string]any, []*Result) {
+	o := ConnectOptions{
 		Mode: s.Mode, Port: s.Port, AllowLAN: s.AllowLAN, TunnelDNS: s.TunnelDNS, RemoteDNS: s.RemoteDNS,
 		ServerIPs: resolveServer(r.Server), APIPort: apiPort, Secret: secret, SelfExe: c.SelfNames, Android: c.Android,
-	})
+		DirectDomains: ParseDomainList(s.DirectDomains),
+	}
+	if s.IranDirect && c.RuleDir != "" {
+		o.IranDirect, o.RuleDir = true, c.RuleDir
+	}
+	if s.WarpChain && c.Warp != nil {
+		if acc := c.Warp(); acc.Valid() {
+			o.Warp, o.WarpEndpoint = acc, s.WarpEndpoint
+		}
+	}
+	var backups []*Result
+	if s.Failover && c.Candidates != nil {
+		seen := map[string]bool{r.ID: true}
+		for _, b := range c.Candidates() {
+			if len(backups) >= s.FailoverPool {
+				break
+			}
+			if b == nil || seen[b.ID] || b.Delay <= 0 || b.Outbound == nil {
+				continue
+			}
+			seen[b.ID] = true
+			backups = append(backups, b)
+			o.Backups = append(o.Backups, b.Outbound)
+			o.ServerIPs = append(o.ServerIPs, resolveServer(b.Server)...)
+		}
+	}
+	return ConnectConfig(r.Outbound, o), backups
 }
 
 // Connect starts a connection through r.
@@ -125,8 +171,14 @@ func (c *Connector) Connect(r *Result, s Settings) error {
 	c.gen++
 	gen := c.gen
 	c.mu.Unlock()
+	note := ""
+	cleanIP := ""
+	if r.OrigServer != "" {
+		cleanIP = r.Server
+	}
 	c.push(func(st *ConnState) {
-		*st = ConnState{State: "connecting", ServerID: r.ID, ServerName: r.Name, Proto: r.Proto, CC: r.CC, Mode: s.Mode, Port: s.Port, TunnelDNS: s.TunnelDNS}
+		*st = ConnState{State: "connecting", ServerID: r.ID, ServerName: r.Name, Proto: r.Proto, CC: r.CC, Mode: s.Mode, Port: s.Port,
+			TunnelDNS: s.TunnelDNS, IranDirect: s.IranDirect, CleanIP: cleanIP, Note: note}
 	})
 	fail := func(err error) error {
 		c.push(func(st *ConnState) { st.State = "error"; st.Error = err.Error() })
@@ -138,9 +190,21 @@ func (c *Connector) Connect(r *Result, s Settings) error {
 		return fail(err)
 	}
 	secret := randHex(12)
-	cfg := c.BuildConfig(r, s, apiPort, secret)
+	cfg, backups := c.buildConfig(r, s, apiPort, secret)
+	warpOn := cfg["endpoints"] != nil
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := c.SB.Check(ctx, cfg); err != nil {
+	if err := c.SB.Check(ctx, cfg); err != nil && len(backups) > 0 {
+		// a backup sing-box refuses must not block the chosen server: retry without failover
+		c.logf("failover pool rejected (%s); connecting without backups", firstLine(err.Error()))
+		s2 := s
+		s2.Failover = false
+		cfg, backups = c.buildConfig(r, s2, apiPort, secret)
+		err = c.SB.Check(ctx, cfg)
+		if err != nil {
+			cancel()
+			return fail(fmt.Errorf("config rejected by sing-box: %s", firstLine(err.Error())))
+		}
+	} else if err != nil {
 		cancel()
 		return fail(fmt.Errorf("config rejected by sing-box: %s", firstLine(err.Error())))
 	}
@@ -174,31 +238,84 @@ func (c *Connector) Connect(r *Result, s Settings) error {
 	}
 	c.push(func(st *ConnState) {
 		st.State, st.Since, st.SystemProxy, st.Error = "connected", time.Now().Unix(), sysSet, ""
+		st.Warp, st.Backups = warpOn, len(backups)
 	})
 	dnsDesc := "tunnel DNS (DoH " + s.RemoteDNS + " via proxy)"
 	if !s.TunnelDNS {
 		dnsDesc = "system DNS (tunnel DNS off)"
 	}
-	c.logf("connected via %s (%s, %s mode, mixed proxy 127.0.0.1:%d, %s)", r.Name, r.Proto, s.Mode, s.Port, dnsDesc)
+	extras := ""
+	if warpOn {
+		extras += ", WARP chain"
+	}
+	if len(backups) > 0 {
+		extras += fmt.Sprintf(", %d failover backups", len(backups))
+	}
+	if s.IranDirect && c.RuleDir != "" {
+		extras += ", Iran direct"
+	}
+	if cleanIP != "" {
+		extras += ", clean IP " + cleanIP
+	}
+	c.logf("connected via %s (%s, %s mode, mixed proxy 127.0.0.1:%d, %s%s)", r.Name, r.Proto, s.Mode, s.Port, dnsDesc, extras)
 
-	// latency check through the live connection (cold + warm, same method as the tester)
+	var lastDown atomic.Int64 // unix time of the last second with download traffic (failover skips checks then)
+	// latency + exit IP check through the live connection (cold + warm, same method as the tester)
 	go func() {
 		cl := proxyClient(nil, s.Port, 0, time.Duration(s.DelayTimeoutMs+1000)*time.Millisecond)
 		defer closeClient(cl)
-		pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, time.Duration(s.DelayTimeoutMs)*time.Millisecond)
+		timeout := time.Duration(s.DelayTimeoutMs) * time.Millisecond
+		if warpOn {
+			timeout += 4 * time.Second // the WireGuard handshake happens on first use
+		}
+		pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, timeout)
+		if err != nil && warpOn && ctx.Err() == nil {
+			pr, err = ProbeLatency(ctx, cl, s.TestURL, 2, timeout)
+		}
 		if err == nil {
 			c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
 			c.logf("latency through the connection: %d ms warm, %d ms cold", pr.Best, pr.Cold)
-		} else {
-			c.logf("post-connect check failed: %v", err)
+			if ip, cc, err := cfTrace(ctx, cl); err == nil {
+				c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
+				c.logf("exit IP: %s (%s)%s", ip, cc, map[bool]string{true: " via Cloudflare WARP", false: ""}[warpOn])
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		c.logf("post-connect check failed: %v", err)
+		if warpOn && s.WarpFallback {
+			if err := clashSelect(ctx, apiPort, secret, "exit", "proxy"); err != nil {
+				c.logf("WARP fallback failed: %v", err)
+				return
+			}
+			c.logf("WARP did not come up through %s (the server probably does not relay UDP); now using the server directly", r.Name)
+			c.push(func(st *ConnState) {
+				st.Warp = false
+				st.Note = "WARP didn't work through this server (no UDP?), so it's connected without WARP."
+			})
+			pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, time.Duration(s.DelayTimeoutMs)*time.Millisecond)
+			if err == nil {
+				c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
+				if ip, cc, err := cfTrace(ctx, cl); err == nil {
+					c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
+				}
+			}
 		}
 	}()
+	if len(backups) > 0 {
+		go c.watchdog(ctx, gen, apiPort, secret, r, backups, s, &lastDown)
+	}
 	// traffic stream (reconnects if the stream drops)
 	go func() {
 		for ctx.Err() == nil {
 			_ = p.Traffic(ctx, func(up, down int64) {
 				c.push(func(st *ConnState) {
 					if st.State == "connected" {
+						if down > 0 {
+							lastDown.Store(time.Now().Unix())
+						}
 						st.Up, st.Down = up, down
 						st.TotalUp += up
 						st.TotalDown += down

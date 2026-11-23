@@ -107,8 +107,24 @@ function renderConn() {
   const mode = (c.mode || S.settings.mode) === "proxy" ? "Proxy" : "TUN";
   $("#ssSub").textContent = st === "connected" ? `${mode} · 127.0.0.1:${port}` : `127.0.0.1:${port}`;
   $$("#tbody tr").forEach((tr) => tr.classList.toggle("live", st === "connected" && tr.dataset.id === c.serverId));
+  renderFeatChips();
   renderSideStatus();
   renderCompactConn();
+}
+// chips for the 1.4.0 features on both connection cards
+function renderFeatChips() {
+  const c = S.conn || {};
+  const live = c.state === "connected" || c.state === "connecting";
+  const chips = [];
+  if (live) {
+    if (c.warp) chips.push(`<span class="feat-chip warp" title="Traffic leaves through Cloudflare WARP">WARP</span>`);
+    if (c.exitIp) chips.push(`<span class="feat-chip" title="What websites see">exit ${c.exitCc ? flag(c.exitCc) + " " : ""}${esc(c.exitIp)}</span>`);
+    if (c.cleanIp) chips.push(`<span class="feat-chip" title="Cloudflare edge IP used for this CDN config">clean IP ${esc(c.cleanIp)}</span>`);
+    if (c.backups) chips.push(`<span class="feat-chip" title="Backup servers ready for auto-failover">${c.backups} backups${c.switches ? ` · ${c.switches} switch${c.switches > 1 ? "es" : ""}` : ""}</span>`);
+    if (c.iranDirect) chips.push(`<span class="feat-chip" title="Iranian sites bypass the VPN">🇮🇷 direct</span>`);
+    if (c.note) chips.push(`<span class="feat-chip note">${esc(c.note)}</span>`);
+  }
+  ["#connFeat", "#cFeat"].forEach((id) => { const el = $(id); if (el) el.innerHTML = chips.join(""); });
 }
 function renderCompactConn() {
   if (S.section === "openvpn") return renderCompactOvpnConn();
@@ -657,11 +673,73 @@ $("#settingsForm").addEventListener("input", () => {
       else s[k] = el.value.trim();
     });
     S.settings = await call("SaveSettings", s);
-    renderMode(); renderConn();
+    renderMode(); renderConn(); renderClean();
   }, 400);
 });
 $("#resetBtn").addEventListener("click", async () => { S.settings = await call("ResetSettings"); fillSettings(); renderMode(); toast("Settings reset"); });
 $("#openDirBtn").addEventListener("click", () => call("OpenDataDir"));
+
+
+// ---------- connectivity features (1.4.0) ----------
+S.warp = {}; S.cleanIps = { ips: [] }; S.scan = {};
+function renderWarp() {
+  const w = S.warp || {};
+  const el = $("#warpInfo");
+  el.classList.toggle("ok", !!w.configured);
+  el.innerHTML = w.configured
+    ? `<b>WARP account ready</b> · ${w.source === "imported" ? "imported config" : "free account"} · ${esc(w.address || "")}${w.createdAt ? " · since " + new Date(w.createdAt * 1000).toLocaleDateString() : ""}`
+    : "No WARP account yet. Set up a free one (tries directly, then through the VPN if Cloudflare is blocked) or import your own WireGuard/WARP+ config.";
+  $("#warpSetupBtn").textContent = w.configured ? "Get a new free account" : "Set up free WARP (~5 KB)";
+  $("#warpResetBtn").classList.toggle("hidden", !w.configured);
+  const chk = $('[data-s="warpChain"]');
+  chk.closest("label").classList.toggle("disabled", !w.configured);
+  chk.disabled = !w.configured;
+}
+async function renderCleanEstimate() {
+  if (S.scan && S.scan.running) return;
+  try {
+    const est = await API.CleanScanEstimate();
+    const st = S.cleanIps || {};
+    const when = st.scannedAt ? ` · last scan ${new Date(st.scannedAt * 1000).toLocaleString()}: ${st.ips?.length || 0} working of ${st.tested}` : "";
+    $("#cleanScanInfo").textContent = `Uses at most ~${fmtBytes(est)}${when}`;
+  } catch {}
+}
+function renderClean() {
+  const sc = S.scan || {};
+  $("#cleanScanBtn").textContent = sc.running ? "Cancel scan" : "Scan";
+  if (sc.running) {
+    $("#cleanScanInfo").textContent = `Scanning ${sc.done}/${sc.total} · ${sc.ok} answered · ~${fmtBytes(sc.bytes)}`;
+  } else renderCleanEstimate();
+  const ips = (S.cleanIps && S.cleanIps.ips) || [];
+  const use = S.settings.cleanIpUse || 5;
+  $("#cleanList").innerHTML = ips.slice(0, 12).map((c, i) =>
+    `<span class="cip" title="Click to copy · cold ${c.coldMs} ms${i < use ? " · in use" : ""}" data-ip="${esc(c.ip)}" style="${i < use ? "" : "opacity:.6"}">${esc(c.ip)}<i>${c.ms} ms${c.colo ? " · " + esc(c.colo) : ""}</i></span>`).join("");
+}
+$("#cleanList").addEventListener("click", (e) => { const t = e.target.closest(".cip"); if (t) { call("CopyText", t.dataset.ip); toast("Copied " + t.dataset.ip); } });
+$("#cleanScanBtn").addEventListener("click", async () => {
+  if (S.scan && S.scan.running) return call("CancelCleanScan");
+  try {
+    const est = await API.CleanScanEstimate();
+    if (!confirm(`Scan ${S.settings.cleanIpSample} Cloudflare IPs from your network?\nThis uses at most ~${fmtBytes(est)} of data and takes under a minute. It runs directly, not through the VPN.`)) return;
+    S.scan = { running: true, done: 0, total: 0, ok: 0, bytes: 0 }; renderClean();
+    await call("StartCleanScan");
+  } catch { S.scan = {}; renderClean(); }
+});
+$("#warpSetupBtn").addEventListener("click", async () => {
+  const b = $("#warpSetupBtn"); b.disabled = true; b.textContent = "Setting up…";
+  try { S.warp = await call("SetupWarp"); toast("WARP account ready. Turn on “Chain every connection through WARP” to use it."); } catch {}
+  b.disabled = false; renderWarp();
+});
+$("#warpImportBtn").addEventListener("click", () => $("#warpImportBox").classList.toggle("hidden"));
+$("#warpConfSave").addEventListener("click", async () => {
+  try { S.warp = await call("ImportWarp", $("#warpConf").value); $("#warpConf").value = ""; $("#warpImportBox").classList.add("hidden"); toast("WireGuard config saved"); renderWarp(); } catch {}
+});
+$("#warpResetBtn").addEventListener("click", async () => {
+  if (!confirm("Remove the saved WARP account? WARP chaining turns off.")) return;
+  S.warp = await call("ResetWarp");
+  if (S.settings.warpChain) { S.settings = await call("SaveSettings", { ...S.settings, warpChain: false }); fillSettings(); }
+  renderWarp();
+});
 
 // ---------- logs ----------
 const logLines = [];
@@ -1162,6 +1240,9 @@ function wire() {
     toast(d.cancelled ? "Test cancelled" : `Done: ${S.results.size} working servers`);
   });
   RT.EventsOn("conn", (c) => { S.conn = c; renderConn(); });
+  RT.EventsOn("warp", (w) => { S.warp = w; renderWarp(); });
+  RT.EventsOn("cleanscan", (p) => { S.scan = p; renderClean(); });
+  RT.EventsOn("cleanips", (st) => { S.cleanIps = st; renderClean(); });
   RT.EventsOn("subs", (subs) => { S.subs = subs; renderSubs(); });
   RT.EventsOn("log", addLog);
   RT.EventsOn("speed", onSpeed);
@@ -1190,7 +1271,8 @@ async function init() {
   setTesting(!!st.testing);
   try { applyOvpnState(await API.GetOvpnState()); } catch (e) { console.error(e); }
   setSection(S.settings.section || "xray", false);
-  fillSettings(); renderMode(); renderSubs(); renderConn(); renderTable();
+  S.warp = st.warp || {}; S.cleanIps = st.cleanIps || { ips: [] }; S.scan = st.cleanScan || {};
+  fillSettings(); renderMode(); renderSubs(); renderConn(); renderTable(); renderWarp(); renderClean();
   applyLayout(S.settings.layout || "compact");
   S.upd = st.update || {}; renderUpdate();
   if (!st.admin && S.settings.mode === "tun") toast("Not running as administrator — TUN mode is unavailable, use Proxy mode or restart as admin", true);

@@ -121,6 +121,14 @@ data class Conn(
     val down: Long = 0,
     val totalUp: Long = 0,
     val totalDown: Long = 0,
+    val warp: Boolean = false,
+    val exitIp: String = "",
+    val exitCc: String = "",
+    val backups: Int = 0,
+    val switches: Int = 0,
+    val iranDirect: Boolean = false,
+    val cleanIp: String = "",
+    val note: String = "",
 ) {
     val connected get() = state == "connected"
     val busy get() = state == "connecting"
@@ -131,6 +139,8 @@ data class Conn(
             o.optString("serverName"), o.optString("proto"), o.optString("cc"), o.optInt("port", 10809),
             o.optLong("since"), o.optInt("latency"), o.optInt("coldLatency"), o.optBoolean("tunnelDns"),
             o.optLong("up"), o.optLong("down"), o.optLong("totalUp"), o.optLong("totalDown"),
+            o.optBoolean("warp"), o.optString("exitIp"), o.optString("exitCc"), o.optInt("backups"),
+            o.optInt("switches"), o.optBoolean("iranDirect"), o.optString("cleanIp"), o.optString("note"),
         )
     }
 }
@@ -163,11 +173,66 @@ data class Settings(val raw: JSONObject = JSONObject()) {
     val speedBytes get() = raw.optLong("speedBytes", 512L * 1024)
     val testUrl get() = raw.optString("testUrl")
     val port get() = raw.optInt("port", 10809)
+    val warpChain get() = raw.optBoolean("warpChain")
+    val warpFallback get() = raw.optBoolean("warpFallback", true)
+    val warpEndpoint get() = raw.optString("warpEndpoint")
+    val cleanIp get() = raw.optBoolean("cleanIp")
+    val cleanIpList get() = raw.optString("cleanIpList")
+    val cleanIpSample get() = raw.optInt("cleanIpSample", 200)
+    val cleanIpUse get() = raw.optInt("cleanIpUse", 5)
+    val failover get() = raw.optBoolean("failover")
+    val failoverPool get() = raw.optInt("failoverPool", 5)
+    val failoverCheckSec get() = raw.optInt("failoverCheckSec", 45)
+    val iranDirect get() = raw.optBoolean("iranDirect")
+    val directDomains get() = raw.optString("directDomains")
 
     fun with(block: JSONObject.() -> Unit): Settings {
         val c = JSONObject(raw.toString())
         c.block()
         return Settings(c)
+    }
+}
+
+data class WarpInfo(
+    val configured: Boolean = false,
+    val source: String = "",
+    val address: String = "",
+    val createdAt: Long = 0,
+) {
+    companion object {
+        fun from(o: JSONObject) = WarpInfo(
+            o.optBoolean("configured"), o.optString("source"), o.optString("address"), o.optLong("createdAt"),
+        )
+    }
+}
+
+data class CleanIp(val ip: String, val ms: Int, val coldMs: Int, val colo: String)
+
+private fun cleanList(a: JSONArray?): List<CleanIp> {
+    if (a == null) return emptyList()
+    return (0 until a.length()).map {
+        val o = a.getJSONObject(it)
+        CleanIp(o.optString("ip"), o.optInt("ms"), o.optInt("coldMs"), o.optString("colo"))
+    }
+}
+
+data class CleanIps(val scannedAt: Long = 0, val tested: Int = 0, val ips: List<CleanIp> = emptyList()) {
+    companion object {
+        fun from(o: JSONObject) = CleanIps(o.optLong("scannedAt"), o.optInt("tested"), cleanList(o.optJSONArray("ips")))
+    }
+}
+
+data class CleanScan(
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val ok: Int = 0,
+    val bytes: Long = 0,
+) {
+    companion object {
+        fun from(o: JSONObject) = CleanScan(
+            o.optBoolean("running"), o.optInt("done"), o.optInt("total"), o.optInt("ok"), o.optLong("bytes"),
+        )
     }
 }
 

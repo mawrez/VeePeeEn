@@ -383,3 +383,18 @@ td.mono { font-size: 12px; }
 .ov-auth { display: flex; flex-direction: column; gap: 8px; }
 .ov-auth .btn { align-self: flex-start; }
 @media (max-width: 1180px) { .ov-set-grid { grid-template-columns: 1fr 1fr; } #page-ovpn { overflow: auto; } }
+
+/* 1.4.0 connectivity card */
+.set-card textarea { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; resize: vertical; width: 100%; box-sizing: border-box; }
+.btn-row.wrap { flex-wrap: wrap; gap: 6px; }
+.btn.ghost { background: transparent; }
+.feat-status { font-size: 12px; color: var(--muted); padding: 8px 10px; border-radius: 10px; background: rgba(139,92,246,.08); border: 1px solid var(--line); }
+.feat-status b { color: var(--text); }
+.feat-status.ok { background: rgba(34,197,94,.08); }
+.clean-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.clean-list .cip { font: 11.5px ui-monospace, Consolas, monospace; padding: 4px 8px; border-radius: 999px; background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.25); color: var(--text); cursor: pointer; }
+.clean-list .cip i { font-style: normal; color: var(--muted); margin-left: 4px; }
+.feat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.feat-chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(139,92,246,.12); border: 1px solid var(--line); color: var(--text); }
+.feat-chip.warp { background: rgba(249,115,22,.14); border-color: rgba(249,115,22,.35); }
+.feat-chip.note { background: rgba(251,191,36,.12); border-color: rgba(251,191,36,.35); }
