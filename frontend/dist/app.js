@@ -123,9 +123,16 @@ function renderFeatChips() {
     if (c.backups) chips.push(`<span class="feat-chip" title="Backup servers ready for auto-failover">${c.backups} backups${c.switches ? ` · ${c.switches} switch${c.switches > 1 ? "es" : ""}` : ""}</span>`);
     if (c.iranDirect) chips.push(`<span class="feat-chip" title="Iranian sites bypass the VPN">🇮🇷 direct</span>`);
     if (c.note) chips.push(`<span class="feat-chip note">${esc(c.note)}</span>`);
+    if (c.warpAvail) chips.push(`<button class="feat-chip retry" data-retry-warp type="button" title="Switch back to WARP without reconnecting">Retry WARP</button>`);
   }
   ["#connFeat", "#cFeat"].forEach((id) => { const el = $(id); if (el) el.innerHTML = chips.join(""); });
 }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-retry-warp]");
+  if (!b) return;
+  b.disabled = true; b.textContent = "Checking WARP…";
+  try { await call("RetryWarp"); toast("WARP is back on"); } catch {}
+});
 function renderCompactConn() {
   if (S.section === "openvpn") return renderCompactOvpnConn();
   const c = S.conn || {};
@@ -676,6 +683,12 @@ $("#settingsForm").addEventListener("input", () => {
     renderMode(); renderConn(); renderClean();
   }, 400);
 });
+$("#setTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  $$("#setTabs button").forEach((x) => x.classList.toggle("active", x === b));
+  $$(".set-pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === b.dataset.tab));
+});
 $("#resetBtn").addEventListener("click", async () => { S.settings = await call("ResetSettings"); fillSettings(); renderMode(); toast("Settings reset"); });
 $("#openDirBtn").addEventListener("click", () => call("OpenDataDir"));
 
@@ -701,14 +714,15 @@ async function renderCleanEstimate() {
     const est = await API.CleanScanEstimate();
     const st = S.cleanIps || {};
     const when = st.scannedAt ? ` · last scan ${new Date(st.scannedAt * 1000).toLocaleString()}: ${st.ips?.length || 0} working of ${st.tested}` : "";
-    $("#cleanScanInfo").textContent = `Uses at most ~${fmtBytes(est)}${when}`;
+    const err = S.scan && S.scan.error ? ` · ${S.scan.error}` : "";
+    $("#cleanScanInfo").textContent = `Uses at most ~${fmtBytes(est)}${when}${err}`;
   } catch {}
 }
 function renderClean() {
   const sc = S.scan || {};
   $("#cleanScanBtn").textContent = sc.running ? "Cancel scan" : "Scan";
   if (sc.running) {
-    $("#cleanScanInfo").textContent = `Scanning ${sc.done}/${sc.total} · ${sc.ok} answered · ~${fmtBytes(sc.bytes)}`;
+    $("#cleanScanInfo").textContent = `Scanning ${sc.done}/${sc.total} · ${sc.ok} answered · ~${fmtBytes(sc.bytes)}${sc.host ? " · via " + sc.host : ""}`;
   } else renderCleanEstimate();
   const ips = (S.cleanIps && S.cleanIps.ips) || [];
   const use = S.settings.cleanIpUse || 5;

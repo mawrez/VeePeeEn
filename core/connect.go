@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,7 +37,8 @@ type ConnState struct {
 	Switches   int    `json:"switches"` // failovers done in this session
 	IranDirect bool   `json:"iranDirect"`
 	CleanIP    string `json:"cleanIp,omitempty"` // Cloudflare edge IP used (clean-IP feature)
-	Note       string `json:"note,omitempty"`    // e.g. why WARP was dropped
+	Note       string `json:"note,omitempty"`
+	WarpAvail  bool   `json:"warpAvail,omitempty"` // WARP was dropped live and can be retried    // e.g. why WARP was dropped
 }
 
 // RuntimeState is persisted for crash recovery.
@@ -64,6 +66,109 @@ type Connector struct {
 	cancel context.CancelFunc
 	st     ConnState
 	gen    int
+	live   *liveConn
+}
+
+// liveConn is what the WARP retry / drop needs from the current connection.
+type liveConn struct {
+	ctx      context.Context
+	apiPort  int
+	secret   string
+	port     int
+	testURL  string
+	warp     bool // the config has a WARP exit
+	name     string
+	dropping atomic.Bool
+}
+
+// warpAnswers reports whether any request gets through the WARP exit: up to 3 tries of 12 s, or
+// download traffic flowing (lastDown) after a failed try (user traffic is getting through).
+func warpAnswers(ctx context.Context, cl *http.Client, testURL string, lastDown *atomic.Int64) bool {
+	start := time.Now().Unix()
+	for i := 0; i < 3 && ctx.Err() == nil; i++ {
+		if _, _, err := timedGet(ctx, cl, testURL, 12*time.Second); err == nil {
+			return true
+		}
+		if lastDown != nil && lastDown.Load() > start {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return false
+}
+
+// refreshLatency measures latency and exit IP through the connection. Failures only log.
+func (c *Connector) refreshLatency(ctx context.Context, cl *http.Client, s Settings) {
+	timeout := time.Duration(s.DelayTimeoutMs)*time.Millisecond + 4*time.Second
+	pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, timeout)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.logf("latency check through the connection failed (connection left as is): %v", err)
+		}
+	} else {
+		c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
+		c.logf("latency through the connection: %d ms warm, %d ms cold", pr.Best, pr.Cold)
+	}
+	if ip, cc, err := cfTrace(ctx, cl); err == nil {
+		c.mu.Lock()
+		warp := c.st.Warp
+		c.mu.Unlock()
+		c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
+		c.logf("exit IP: %s (%s)%s", ip, cc, map[bool]string{true: " via Cloudflare WARP", false: ""}[warp])
+	}
+}
+
+// dropWarp switches the exit to the plain server (live, no restart).
+func (c *Connector) dropWarp(ctx context.Context, why string) {
+	c.mu.Lock()
+	lc := c.live
+	c.mu.Unlock()
+	if lc == nil || !lc.warp || !lc.dropping.CompareAndSwap(false, true) {
+		return
+	}
+	defer lc.dropping.Store(false)
+	if err := clashSelect(ctx, lc.apiPort, lc.secret, "exit", "proxy"); err != nil {
+		c.logf("WARP fallback failed: %v", err)
+		return
+	}
+	c.logf("%s; now using the server without WARP. Press Retry WARP to try again.", why)
+	c.push(func(st *ConnState) {
+		st.Warp, st.WarpAvail = false, true
+		st.Note = "WARP didn't answer through this server, so you're connected without it."
+	})
+}
+
+// RetryWarp switches the exit back to WARP and checks it. On failure it stays on the plain
+// server (when the WARP fallback is on) and returns an error.
+func (c *Connector) RetryWarp(fallback bool) error {
+	c.mu.Lock()
+	lc := c.live
+	c.mu.Unlock()
+	if lc == nil || !lc.warp || lc.ctx.Err() != nil {
+		return fmt.Errorf("not connected with WARP (turn on WARP chaining and reconnect)")
+	}
+	ctx := lc.ctx
+	if err := clashSelect(ctx, lc.apiPort, lc.secret, "exit", "warp"); err != nil {
+		return err
+	}
+	c.push(func(st *ConnState) { st.Warp, st.WarpAvail, st.Note = true, false, "Checking WARP…" })
+	cl := proxyClient(nil, lc.port, 0, 20*time.Second)
+	defer closeClient(cl)
+	if warpAnswers(ctx, cl, lc.testURL, nil) {
+		c.logf("WARP is answering again through %s", lc.name)
+		c.push(func(st *ConnState) { st.Note = "" })
+		if ip, cc, err := cfTrace(ctx, cl); err == nil {
+			c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
+		}
+		return nil
+	}
+	if fallback {
+		c.dropWarp(ctx, "WARP still not answering through "+lc.name)
+	}
+	return fmt.Errorf("WARP didn't answer through this server")
 }
 
 const runtimeFile = "runtime.json"
@@ -260,49 +365,31 @@ func (c *Connector) Connect(r *Result, s Settings) error {
 	c.logf("connected via %s (%s, %s mode, mixed proxy 127.0.0.1:%d, %s%s)", r.Name, r.Proto, s.Mode, s.Port, dnsDesc, extras)
 
 	var lastDown atomic.Int64 // unix time of the last second with download traffic (failover skips checks then)
-	// latency + exit IP check through the live connection (cold + warm, same method as the tester)
+	c.mu.Lock()
+	c.live = &liveConn{ctx: ctx, apiPort: apiPort, secret: secret, port: s.Port, testURL: s.TestURL, warp: warpOn, name: r.Name}
+	c.mu.Unlock()
+	// WARP check, then latency + exit IP through the live connection (cold + warm, same method as the tester).
+	// A slow or failed latency probe never drops WARP: only a WARP path that answers no request at all
+	// (several tries, generous timeouts) while no data is flowing triggers the fallback.
 	go func() {
-		cl := proxyClient(nil, s.Port, 0, time.Duration(s.DelayTimeoutMs+1000)*time.Millisecond)
+		cl := proxyClient(nil, s.Port, 0, 20*time.Second)
 		defer closeClient(cl)
-		timeout := time.Duration(s.DelayTimeoutMs) * time.Millisecond
 		if warpOn {
-			timeout += 4 * time.Second // the WireGuard handshake happens on first use
-		}
-		pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, timeout)
-		if err != nil && warpOn && ctx.Err() == nil {
-			pr, err = ProbeLatency(ctx, cl, s.TestURL, 2, timeout)
-		}
-		if err == nil {
-			c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
-			c.logf("latency through the connection: %d ms warm, %d ms cold", pr.Best, pr.Cold)
-			if ip, cc, err := cfTrace(ctx, cl); err == nil {
-				c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
-				c.logf("exit IP: %s (%s)%s", ip, cc, map[bool]string{true: " via Cloudflare WARP", false: ""}[warpOn])
+			if !warpAnswers(ctx, cl, s.TestURL, &lastDown) && ctx.Err() == nil {
+				if s.WarpFallback {
+					c.dropWarp(ctx, "WARP never answered through "+r.Name)
+				} else {
+					c.logf("WARP isn't answering through %s; staying on WARP (fallback is off in Settings)", r.Name)
+					c.push(func(st *ConnState) {
+						st.Note = "WARP isn't answering through this server. Try another server, or turn on the WARP fallback."
+					})
+				}
 			}
-			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		c.logf("post-connect check failed: %v", err)
-		if warpOn && s.WarpFallback {
-			if err := clashSelect(ctx, apiPort, secret, "exit", "proxy"); err != nil {
-				c.logf("WARP fallback failed: %v", err)
-				return
-			}
-			c.logf("WARP did not come up through %s (the server probably does not relay UDP); now using the server directly", r.Name)
-			c.push(func(st *ConnState) {
-				st.Warp = false
-				st.Note = "WARP didn't work through this server (no UDP?), so it's connected without WARP."
-			})
-			pr, err := ProbeLatency(ctx, cl, s.TestURL, 2, time.Duration(s.DelayTimeoutMs)*time.Millisecond)
-			if err == nil {
-				c.push(func(st *ConnState) { st.Latency, st.ColdLatency = pr.Best, pr.Cold })
-				if ip, cc, err := cfTrace(ctx, cl); err == nil {
-					c.push(func(st *ConnState) { st.ExitIP, st.ExitCC = ip, cc })
-				}
-			}
-		}
+		c.refreshLatency(ctx, cl, s)
 	}()
 	if len(backups) > 0 {
 		go c.watchdog(ctx, gen, apiPort, secret, r, backups, s, &lastDown)
@@ -352,6 +439,7 @@ func (c *Connector) Disconnect() {
 	c.mu.Lock()
 	p, cancel := c.proc, c.cancel
 	c.proc, c.cancel = nil, nil
+	c.live = nil
 	c.gen++
 	c.mu.Unlock()
 	if cancel != nil {

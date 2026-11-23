@@ -270,7 +270,7 @@ fun FeatureChips(c: Conn) {
         if (c.backups > 0) add(("${c.backups} backups" + if (c.switches > 0) " · ${c.switches} switched" else "") to Pal.accent)
         if (c.iranDirect) add("🇮🇷 direct" to Pal.muted)
     }
-    if (chips.isEmpty() && c.note.isEmpty()) return
+    if (chips.isEmpty() && c.note.isEmpty() && !c.warpAvail) return
     Spacer(Modifier.height(8.dp))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -280,5 +280,11 @@ fun FeatureChips(c: Conn) {
     if (c.note.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         Text(c.note, color = Pal.amber, fontSize = 11.sp)
+    }
+    if (c.warpAvail) {
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = {
+            Core.fire("retryWarp") { r -> if (r != null) Core.toast("WARP is back on") }
+        }) { Text("Retry WARP") }
     }
 }

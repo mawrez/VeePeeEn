@@ -26,7 +26,7 @@ your device ──► free v2ray server ──► Cloudflare WARP ──► webs
 - *Import config* accepts any WireGuard `.conf` (wgcf, WARP+ generators, your own): `PrivateKey`, `Address`, `PublicKey`, `Endpoint`, `Reserved` are read.
 - *WARP endpoint* lets you override the peer address (other WARP ports: 500, 1701, 4500).
 
-**Fallback.** WARP needs a server that relays UDP. Many free VLESS/VMess/Trojan servers do (sing-box uses XUDP / UDP-over-TCP), some Shadowsocks servers don't. After connecting, the app probes through the connection; if it fails and *If WARP fails on a server, stay connected without it* is on, it switches the `exit` selector to `proxy` through the clash API. The VPN stays up, the card says WARP was dropped and why.
+**Fallback.** WARP needs a server that relays UDP. Many free VLESS/VMess/Trojan servers do (sing-box uses XUDP / UDP-over-TCP), some Shadowsocks servers don't. After connecting, the app sends up to 3 small requests through WARP (12 s each). WARP counts as working if any one answers, or if download traffic is already flowing. Only when nothing gets through and *If WARP fails on a server, stay connected without it* is on does it switch the `exit` selector to `proxy` through the clash API. The card then shows a note and a **Retry WARP** button, which switches back live and checks again. A slow latency measurement never drops WARP (1.4.0 did this, which cut working WARP connections a few seconds after connecting; fixed in 1.4.1).
 
 **Reserved bytes.** Cloudflare's 3 client-id bytes are kept but not sent while chained: sing-box 1.14 mangles them on a proxy detour and Cloudflare then ignores the handshake, while handshakes without them are accepted.
 
@@ -36,7 +36,7 @@ your device ──► free v2ray server ──► Cloudflare WARP ──► webs
 
 **Costs.** One extra hop: typically +30–80 ms. A few bytes of WireGuard overhead per packet. MTU 1280 inside the tunnel.
 
-**Not yet:** WARP over MASQUE (HTTP/3 or HTTP/2) is planned as an alternative transport; sing-box does not implement MASQUE, so it will come through the open-source `usque` client.
+**MASQUE (investigated 2026-11-23, not shipped).** sing-box has no MASQUE client; the open-source `usque` does. Tested from a server network: MASQUE over HTTP/3 (QUIC, UDP 443) connected and gave `warp=on`. MASQUE over HTTP/2 (TCP) — the variant that would avoid the UDP requirement — was refused by Cloudflare (`400`) for a fresh usque account, so it can't yet fix servers without UDP. Chaining MASQUE/HTTP3 through a v2ray server needs UDP just like WireGuard does.
 
 ---
 

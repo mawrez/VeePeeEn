@@ -275,35 +275,47 @@
         <div><h1>Settings</h1><p>Defaults are tuned for ~2000 servers. Saved automatically to <code id="dataDir"></code>.</p></div>
         <div class="btn-row"><button class="btn" id="openDirBtn">Open data folder</button><button class="btn" id="resetBtn">Reset to defaults</button></div>
       </header>
+      <nav class="set-tabs" id="setTabs">
+        <button class="active" data-tab="general" type="button">General</button>
+        <button data-tab="connectivity" type="button">Connectivity</button>
+        <button data-tab="testing" type="button">Testing</button>
+        <button data-tab="openvpn" type="button">OpenVPN</button>
+      </nav>
       <div class="settings-grid" id="settingsForm">
-        <div class="set-card">
-          <h3>Connection</h3>
+        <div class="set-pane active" data-pane="general">
+          <div class="set-card">
+            <h3>Connection</h3>
           <label>Mode<select data-s="mode"><option value="tun">TUN — route all apps (admin)</option><option value="proxy">Proxy only (SOCKS5/HTTP)</option></select></label>
           <label>Local mixed proxy port (SOCKS5 + HTTP)<input type="number" data-s="port" min="1" max="65535" /></label>
           <label class="check"><input type="checkbox" data-s="systemProxy" />Set Windows system proxy while connected</label>
           <label class="check"><input type="checkbox" data-s="allowLan" />Allow LAN devices to use the proxy port</label>
           <label class="check"><input type="checkbox" data-s="autoConnectAfterTest" />Auto-connect to the best server after a test</label>
-          <h3>DNS</h3>
+          </div>
+          <div class="set-card">
+            <h3>DNS</h3>
           <label class="check" title="ON: apps' DNS lookups are answered by VeePeeEn with DNS-over-HTTPS to the server below, carried THROUGH the proxy (no DNS leak, sites see the VPN's resolver). OFF: no DoH and nothing sent to a DNS server through the proxy; apps' lookups go to your normal system/ISP resolver directly. That leaks which sites you visit to your ISP and can return poisoned/filtered answers, but avoids a slow or broken DoH path. Proxy server domains are always resolved with system DNS either way."><input type="checkbox" data-s="tunnelDns" />Tunnel DNS (in-app DNS)</label>
           <label id="remoteDnsWrap">Remote DNS (DoH through the tunnel)<input data-s="remoteDns" /></label>
           <div class="hint" id="dnsHint"></div>
-          <h3>Updates</h3>
+            <h3>Updates</h3>
           <label class="check" title="Asks the VeePeeEn releases repo for the newest version shortly after start and every 6 hours (a few KB). Nothing is downloaded until you press Update."><input type="checkbox" data-s="autoUpdateCheck" />Check for updates automatically</label>
           <div class="upd-row"><button class="btn small" id="updCheckBtn" type="button">Check now</button><span class="hint" id="updStatus"></span></div>
+          </div>
         </div>
-        <div class="set-card feat-card">
-          <h3>Clean exit · Cloudflare WARP</h3>
-          <div class="hint">Your traffic goes server → WARP → internet, so sites see a clean Cloudflare IP instead of the free server's. Needs a server that relays UDP; adds ~30–80 ms. Off until you turn it on.</div>
+        <div class="set-pane" data-pane="connectivity">
+          <div class="hint pane-hint">Each feature has its own switch and is off until you turn it on. Open one for its options. Changes apply the next time you connect.</div>
+          <details class="feat" id="featWarp">
+            <summary><span class="feat-head"><b>Cloudflare WARP</b><span class="feat-sub">Sites see a clean Cloudflare IP. Needs a server that relays UDP.</span></span><label class="switch" onclick="event.stopPropagation()"><input type="checkbox" data-s="warpChain" /><i></i></label><span class="chev"></span></summary>
+            <div class="feat-body">
           <div class="feat-status" id="warpInfo"></div>
           <div class="btn-row wrap"><button class="btn small" id="warpSetupBtn" type="button">Set up free WARP (~5 KB)</button><button class="btn small" id="warpImportBtn" type="button">Import WireGuard / WARP+ config</button><button class="btn small ghost" id="warpResetBtn" type="button">Remove</button></div>
           <div class="hidden" id="warpImportBox"><textarea id="warpConf" rows="6" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 172.16.0.2/32&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = …"></textarea><div class="btn-row"><button class="btn small primary" id="warpConfSave" type="button">Save config</button></div></div>
-          <label class="check"><input type="checkbox" data-s="warpChain" />Chain every connection through WARP</label>
           <label class="check" title="If WARP can't start through the chosen server (usually because it doesn't relay UDP), keep the connection up without WARP instead of failing."><input type="checkbox" data-s="warpFallback" />If WARP fails on a server, stay connected without it</label>
           <label title="Reached from the proxy server, not from your network. Leave empty for 162.159.192.1:2408. Other WARP ports: 500, 1701, 4500.">WARP endpoint (optional)<input data-s="warpEndpoint" placeholder="162.159.192.1:2408" /></label>
-
-          <h3>Clean Cloudflare IPs</h3>
-          <div class="hint">Many free configs ride Cloudflare's CDN. The scan finds the Cloudflare IPs that are fastest from your network; tests and connections then use them for those configs. The scan only runs when you press it.</div>
-          <label class="check"><input type="checkbox" data-s="cleanIp" />Use clean IPs for Cloudflare-fronted configs</label>
+            </div>
+          </details>
+          <details class="feat" id="featClean">
+            <summary><span class="feat-head"><b>Clean Cloudflare IPs</b><span class="feat-sub">Faster Cloudflare IPs for CDN configs. Scans only when you press Scan.</span></span><label class="switch" onclick="event.stopPropagation()"><input type="checkbox" data-s="cleanIp" /><i></i></label><span class="chev"></span></summary>
+            <div class="feat-body">
           <div class="two">
             <label>IPs to probe per scan<input type="number" data-s="cleanIpSample" min="20" max="2000" /></label>
             <label title="Configs are spread over this many of the best IPs">Use the best<input type="number" data-s="cleanIpUse" min="1" max="30" /></label>
@@ -311,27 +323,49 @@
           <label title="Your own clean IPs, one per line or comma separated. Used before scanned ones and also re-checked by the scan.">Your own IPs (optional)<textarea data-s="cleanIpList" rows="2" placeholder="e.g. 104.17.10.20, 172.67.1.2"></textarea></label>
           <div class="upd-row"><button class="btn small" id="cleanScanBtn" type="button">Scan</button><span class="hint" id="cleanScanInfo"></span></div>
           <div class="clean-list" id="cleanList"></div>
-
-          <h3>Auto-failover</h3>
-          <label class="check"><input type="checkbox" data-s="failover" />Switch to a backup server if the current one dies</label>
+            </div>
+          </details>
+          <details class="feat" id="featFailover">
+            <summary><span class="feat-head"><b>Auto-failover</b><span class="feat-sub">Switches to a backup server if yours dies, without dropping the VPN.</span></span><label class="switch" onclick="event.stopPropagation()"><input type="checkbox" data-s="failover" /><i></i></label><span class="chev"></span></summary>
+            <div class="feat-body">
           <div class="two">
             <label title="Best tested servers kept ready inside the connection">Backups<input type="number" data-s="failoverPool" min="1" max="20" /></label>
             <label title="Only checks when no data is flowing, so an active connection costs nothing extra">Check every (s)<input type="number" data-s="failoverCheckSec" min="10" max="600" /></label>
           </div>
           <div class="hint">Switches live without dropping the VPN. You'll see a note on the connection card and in Logs.</div>
-
-          <h3>Iran direct</h3>
-          <label class="check" title="Iranian sites (.ir and a bundled list of Iranian domains and IP ranges) go directly, not through the VPN. Saves data, keeps them fast, and avoids Iranian services that block foreign IPs."><input type="checkbox" data-s="iranDirect" />Send Iranian sites directly (bypass the VPN)</label>
+            </div>
+          </details>
+          <details class="feat" id="featIran">
+            <summary><span class="feat-head"><b>Iran direct</b><span class="feat-sub">Iranian sites skip the VPN: faster, and saves data.</span></span><label class="switch" onclick="event.stopPropagation()"><input type="checkbox" data-s="iranDirect" /><i></i></label><span class="chev"></span></summary>
+            <div class="feat-body">
           <label title="Extra domains that should skip the VPN (subdomains included)">Also bypass these domains<textarea data-s="directDomains" rows="2" placeholder="e.g. digikala.com, snapp.ir"></textarea></label>
           <div class="hint">Changes here apply the next time you connect.</div>
+            </div>
+          </details>
         </div>
-        <div class="set-card">
-          <h3>Stage 1 · TCP pre-filter</h3>
-          <label>Concurrency<input type="number" data-s="tcpConcurrency" min="8" max="2048" /></label>
-          <label>Timeout (ms)<input type="number" data-s="tcpTimeoutMs" min="300" max="20000" /></label>
-          <h3>Stage 2 · Real proxied test</h3>
+        <div class="set-pane" data-pane="testing">
+          <div class="set-card">
+            <h3>Real proxied test</h3>
           <label>Test URL<input data-s="testUrl" list="testUrls" /><datalist id="testUrls"></datalist></label>
           <label>Confirm URL (empty = off)<input data-s="confirmUrl" /></label>
+            <h3>Exit IP &amp; clean check</h3>
+          <label>Deep-check the best N survivors<input type="number" data-s="maxDeep" min="1" max="500" /></label>
+          <label class="check"><input type="checkbox" data-s="fraudCheck" />Check ip-api.com, ipapi.is, proxycheck.io</label>
+          <label>ipapi.is API key (free; unlocks VPN/abuser flags)<input data-s="ipapiIsKey" placeholder="optional" /></label>
+          <label>proxycheck.io API key (free; higher limit)<input data-s="proxyCheckKey" placeholder="optional" /></label>
+            <h3>Speed test (on demand only)</h3>
+          <div class="hint">Never runs automatically. Use “Test speed” in the toolbar or on a server.</div>
+          <div class="two">
+            <label>Sample bytes<input type="number" data-s="speedBytes" min="65536" max="50000000" /></label>
+            <label>Cap (s)<input type="number" data-s="speedTimeoutSec" min="2" max="60" /></label>
+          </div>
+            <details class="adv">
+              <summary>Advanced tuning</summary>
+              <div class="adv-body">
+                <h3>TCP pre-filter</h3>
+          <label>Concurrency<input type="number" data-s="tcpConcurrency" min="8" max="2048" /></label>
+          <label>Timeout (ms)<input type="number" data-s="tcpTimeoutMs" min="300" max="20000" /></label>
+                <h3>Real test performance</h3>
           <div class="two">
             <label>Timeout (ms)<input type="number" data-s="delayTimeoutMs" min="1000" max="30000" /></label>
             <label title="Requests after the cold one, on the same kept-alive tunnel; Latency = the best of them">Warm requests<input type="number" data-s="rounds" min="1" max="5" /></label>
@@ -341,23 +375,12 @@
             <label>Batch size<input type="number" data-s="batchSize" min="10" max="1000" /></label>
           </div>
           <label>Parallel sing-box processes<input type="number" data-s="parallelBatches" min="1" max="8" /></label>
-        </div>
-        <div class="set-card">
-          <h3>Stage 3 + 4 · Exit IP &amp; clean check</h3>
-          <label>Deep-check the best N survivors<input type="number" data-s="maxDeep" min="1" max="500" /></label>
-          <h3>Speed test (on demand only)</h3>
-          <div class="hint">Never runs automatically. Use “Test speed” in the toolbar or on a server.</div>
-          <div class="two">
-            <label>Sample bytes<input type="number" data-s="speedBytes" min="65536" max="50000000" /></label>
-            <label>Cap (s)<input type="number" data-s="speedTimeoutSec" min="2" max="60" /></label>
+              </div>
+            </details>
           </div>
-          <h3>Stage 4 · Fraud / cleanliness</h3>
-          <label class="check"><input type="checkbox" data-s="fraudCheck" />Check ip-api.com, ipapi.is, proxycheck.io</label>
-          <label>ipapi.is API key (free; unlocks VPN/abuser flags)<input data-s="ipapiIsKey" placeholder="optional" /></label>
-          <label>proxycheck.io API key (free; higher limit)<input data-s="proxyCheckKey" placeholder="optional" /></label>
         </div>
-        <div class="set-card ov-set">
-          <h3>OpenVPN (separate section)</h3>
+        <div class="set-pane" data-pane="openvpn">
+          <div class="set-card ov-set">
           <div class="hint">Sources for the OpenVPN tab. Connecting OpenVPN disconnects v2ray/xray and the other way round. The Tunnel DNS switch above also applies: on = DNS through the tunnel + block-outside-dns, off = your system DNS.</div>
           <div class="ov-src-list" id="ovSrcList"></div>
           <div class="ov-set-grid">
@@ -368,6 +391,7 @@
           </div>
           <label class="check" title="Adds tls-cipher DEFAULT:@SECLEVEL=0 for VPN Gate / CBC servers, whose certificates are too old for OpenSSL 3's defaults."><input type="checkbox" data-s="ovpnLegacyTls" />Allow legacy TLS for old servers (VPN Gate)</label>
           <div class="upd-row"><button class="btn small" id="ovRefreshBtn" type="button">Refresh lists now</button><span class="hint" id="ovInfo"></span></div>
+          </div>
         </div>
       </div>
       <div class="about" id="about"></div>

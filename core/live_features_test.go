@@ -11,7 +11,7 @@ import (
 func TestLiveScan(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	r := ScanCleanIPs(ctx, 40, nil, 16, nil)
+	r := ScanCleanIPs(ctx, 40, nil, nil, 16, nil)
 	t.Logf("found %d: %+v", len(r), r[:min(5, len(r))])
 }
 

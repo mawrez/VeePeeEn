@@ -5,8 +5,8 @@ plugins {
 }
 
 // VERSION_CODE / VERSION_NAME can be overridden by CI (-PversionCode=...)
-val vCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 140
-val vName = (project.findProperty("versionName") as String?) ?: "1.4.0"
+val vCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 141
+val vName = (project.findProperty("versionName") as String?) ?: "1.4.1"
 
 android {
     namespace = "com.veepeeen.app"

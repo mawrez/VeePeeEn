@@ -17,7 +17,7 @@ import (
 	"veepeeen/core"
 )
 
-const appVersion = "1.4.0"
+const appVersion = "1.4.1"
 
 // App is bound to the frontend (window.go.main.App.*).
 type App struct {
@@ -717,6 +717,14 @@ func (a *App) ConnectBest() (string, error) {
 // Disconnect stops the connection.
 func (a *App) Disconnect() { a.conn.Disconnect() }
 
+// RetryWarp switches the live connection back to WARP and checks it.
+func (a *App) RetryWarp() error {
+	a.mu.Lock()
+	fb := a.settings.WarpFallback
+	a.mu.Unlock()
+	return a.conn.RetryWarp(fb)
+}
+
 // ---------------- export ----------------
 
 // ExportSubscription returns survivors as a base64 subscription (works in v2rayN / Hiddify / NekoBox…).
@@ -793,8 +801,9 @@ func (a *App) ResetWarp() core.WarpInfo { return a.feat.ResetWarp() }
 func (a *App) StartCleanScan() error {
 	a.mu.Lock()
 	s := a.settings
+	nodes := core.ResultNodes(a.results)
 	a.mu.Unlock()
-	return a.feat.StartCleanScan(s, 32)
+	return a.feat.StartCleanScan(s, nodes, 32)
 }
 
 // CancelCleanScan stops a scan.

@@ -82,6 +82,74 @@ type CleanScanProgress struct {
 	Bytes   int64     `json:"bytes"`
 	Best    []CleanIP `json:"best,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	// Host is the site name the probes use (SNI + Host header). Fail* count where IPs failed:
+	// no TCP connection, TLS refused/reset (usually SNI filtering), or no HTTP answer.
+	Host     string `json:"host,omitempty"`
+	FailTCP  int    `json:"failTcp"`
+	FailTLS  int    `json:"failTls"`
+	FailHTTP int    `json:"failHttp"`
+}
+
+// DefaultProbeHost is used when none of the user's configs give a Cloudflare-fronted site name.
+const DefaultProbeHost = "speed.cloudflare.com"
+
+// CDNFrontHosts returns the site names (SNI / Host) of the user's TLS CDN configs, most common
+// first. Those names already pass the user's network, so they make better probe names than a
+// fixed one that may be filtered (speed.cloudflare.com is in Iran).
+func CDNFrontHosts(nodes []*Node, max int) []string {
+	cnt := map[string]int{}
+	for _, n := range nodes {
+		if n == nil || n.UDP || cdnTransport(n.Outbound) == "" {
+			continue
+		}
+		tlsm, _ := n.Outbound["tls"].(map[string]any)
+		if tlsm == nil {
+			continue
+		}
+		if en, ok := tlsm["enabled"].(bool); ok && !en {
+			continue
+		}
+		h := strings.ToLower(strings.TrimSpace(frontHost(n)))
+		if h == "" || net.ParseIP(h) != nil || !strings.Contains(h, ".") {
+			continue
+		}
+		cnt[h]++
+	}
+	out := make([]string, 0, len(cnt))
+	for h := range cnt {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if cnt[out[i]] != cnt[out[j]] {
+			return cnt[out[i]] > cnt[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	if max > 0 && len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// probe failure stages
+const (
+	failTCP = iota + 1
+	failTLS
+	failHTTP
+)
+
+type probeErr struct {
+	stage int
+	err   error
+}
+
+func (e *probeErr) Error() string { return e.err.Error() }
+
+func stageOf(err error) int {
+	if pe, ok := err.(*probeErr); ok {
+		return pe.stage
+	}
+	return failHTTP
 }
 
 // CleanProbeBytes is the rough data cost of one reachable probe (TCP + TLS handshake + 2 tiny requests).
@@ -129,7 +197,10 @@ func sampleCloudflareIPs(n int) []string {
 
 // ScanCleanIPs probes `sample` random Cloudflare edge IPs (plus any extra ones) directly from this
 // network and returns the working ones, fastest first. Never goes through the VPN.
-func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency int, progress func(CleanScanProgress)) []CleanIP {
+//
+// hosts are candidate probe names (see CDNFrontHosts); the first one that works on a few IPs is
+// used for the whole scan, falling back to DefaultProbeHost.
+func ScanCleanIPs(ctx context.Context, sample int, extra []string, hosts []string, concurrency int, progress func(CleanScanProgress)) []CleanIP {
 	if sample < 0 {
 		sample = 0
 	}
@@ -137,7 +208,9 @@ func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency i
 		concurrency = 32
 	}
 	ips := append(append([]string{}, extra...), sampleCloudflareIPs(sample)...)
+	host, calib := pickProbeHost(ctx, hosts, concurrency)
 	var done, ok int64
+	var fTCP, fTLS, fHTTP atomic.Int64
 	var bytes atomic.Int64
 	var mu sync.Mutex
 	var found []CleanIP
@@ -152,8 +225,10 @@ func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency i
 		if len(best) > 5 {
 			best = best[:5]
 		}
-		progress(CleanScanProgress{Running: true, Done: int(atomic.LoadInt64(&done)), Total: len(ips), OK: int(atomic.LoadInt64(&ok)), Bytes: bytes.Load(), Best: best})
+		progress(CleanScanProgress{Running: true, Done: int(atomic.LoadInt64(&done)), Total: len(ips), OK: int(atomic.LoadInt64(&ok)), Bytes: bytes.Load(), Best: best,
+			Host: host, FailTCP: int(fTCP.Load()), FailTLS: int(fTLS.Load()), FailHTTP: int(fHTTP.Load())})
 	}
+	bytes.Add(calib)
 	emit()
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
@@ -179,8 +254,18 @@ func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency i
 				}
 				lastMu.Unlock()
 			}()
-			r, used, err := probeCloudflare(ctx, ip)
+			r, used, err := probeCloudflare(ctx, ip, host)
 			bytes.Add(used)
+			if err != nil && ctx.Err() == nil {
+				switch stageOf(err) {
+				case failTCP:
+					fTCP.Add(1)
+				case failTLS:
+					fTLS.Add(1)
+				default:
+					fHTTP.Add(1)
+				}
+			}
 			if err == nil {
 				atomic.AddInt64(&ok, 1)
 				mu.Lock()
@@ -196,7 +281,12 @@ func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency i
 		if len(best) > 5 {
 			best = best[:5]
 		}
-		progress(CleanScanProgress{Running: false, Done: int(done), Total: len(ips), OK: int(ok), Bytes: bytes.Load(), Best: best})
+		p := CleanScanProgress{Running: false, Done: int(done), Total: len(ips), OK: int(ok), Bytes: bytes.Load(), Best: best,
+			Host: host, FailTCP: int(fTCP.Load()), FailTLS: int(fTLS.Load()), FailHTTP: int(fHTTP.Load())}
+		if ok == 0 && ctx.Err() == nil {
+			p.Error = ScanFailureHint(p)
+		}
+		progress(p)
 	}
 	if len(found) > 30 {
 		found = found[:30]
@@ -204,21 +294,87 @@ func ScanCleanIPs(ctx context.Context, sample int, extra []string, concurrency i
 	return found
 }
 
-// probeCloudflare: TCP 443 + TLS (SNI speed.cloudflare.com) + 2x GET /cdn-cgi/trace on one connection.
-func probeCloudflare(ctx context.Context, ip string) (CleanIP, int64, error) {
-	const host = "speed.cloudflare.com"
+// ScanFailureHint explains a scan where nothing answered, from where the probes failed.
+func ScanFailureHint(p CleanScanProgress) string {
+	switch {
+	case p.Total == 0:
+		return "nothing to scan"
+	case p.FailTCP*10 >= p.Total*8:
+		return "Cloudflare IPs didn't accept connections from this network. Turn the VPN off and scan again, or try later."
+	case p.FailTLS >= p.FailTCP && p.FailTLS >= p.FailHTTP:
+		return fmt.Sprintf("Connections were cut during TLS for %s, which usually means that name is filtered. Add a Cloudflare CDN server (ws/grpc + TLS) and scan again so its own name is used.", p.Host)
+	default:
+		return "Cloudflare IPs connected but didn't answer. Try again later."
+	}
+}
+
+// pickProbeHost tries each candidate name on a few IPs and returns the first that gets an answer
+// (and the data used). With no candidates, or none working, it returns the first candidate or the default.
+func pickProbeHost(ctx context.Context, hosts []string, concurrency int) (string, int64) {
+	cands := append([]string{}, hosts...)
+	if !containsStr(cands, DefaultProbeHost) {
+		cands = append(cands, DefaultProbeHost)
+	}
+	if len(cands) == 1 {
+		return cands[0], 0
+	}
+	var used int64
+	for i, h := range cands {
+		if i >= 4 || ctx.Err() != nil {
+			break
+		}
+		sample := sampleCloudflareIPs(6)
+		var wg sync.WaitGroup
+		var okN atomic.Int64
+		var mu sync.Mutex
+		for _, ip := range sample {
+			wg.Add(1)
+			go func(ip string) {
+				defer wg.Done()
+				_, b, err := probeCloudflare(ctx, ip, h)
+				mu.Lock()
+				used += b
+				mu.Unlock()
+				if err == nil {
+					okN.Add(1)
+				}
+			}(ip)
+		}
+		wg.Wait()
+		if okN.Load() > 0 {
+			return h, used
+		}
+	}
+	return cands[0], used
+}
+
+func containsStr(l []string, s string) bool {
+	for _, v := range l {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// probeCloudflare: TCP 443 + TLS (SNI host) + 2x GET /cdn-cgi/trace on one connection. Any HTTP
+// answer from the edge counts (a worker or a site may not return 200 for the trace path).
+func probeCloudflare(ctx context.Context, ip, host string) (CleanIP, int64, error) {
+	if host == "" {
+		host = DefaultProbeHost
+	}
 	r := CleanIP{IP: ip}
 	st := time.Now()
 	d := net.Dialer{Timeout: 1800 * time.Millisecond}
 	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, "443"))
 	if err != nil {
-		return r, 240, err
+		return r, 240, &probeErr{failTCP, err}
 	}
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(4 * time.Second))
 	c := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 	if err := c.HandshakeContext(ctx); err != nil {
-		return r, 1500, err
+		return r, 1500, &probeErr{failTLS, err}
 	}
 	br := bufio.NewReader(c)
 	get := func() (string, error) {
@@ -229,10 +385,11 @@ func probeCloudflare(ctx context.Context, ip string) (CleanIP, int64, error) {
 		if err != nil {
 			return "", err
 		}
-		if !strings.Contains(status, " 200") {
-			return "", fmt.Errorf("status %s", strings.TrimSpace(status))
+		if !strings.HasPrefix(status, "HTTP/1.") {
+			return "", fmt.Errorf("not HTTP: %q", strings.TrimSpace(status))
 		}
-		clen := 0
+		is200 := strings.Contains(status, " 200")
+		clen, chunked := -1, false
 		for {
 			l, err := br.ReadString('\n')
 			if err != nil {
@@ -242,27 +399,44 @@ func probeCloudflare(ctx context.Context, ip string) (CleanIP, int64, error) {
 			if l == "" {
 				break
 			}
-			if k, v, ok := strings.Cut(l, ":"); ok && strings.EqualFold(k, "content-length") {
-				fmt.Sscanf(strings.TrimSpace(v), "%d", &clen)
+			if k, v, ok := strings.Cut(l, ":"); ok {
+				switch {
+				case strings.EqualFold(k, "content-length"):
+					fmt.Sscanf(strings.TrimSpace(v), "%d", &clen)
+				case strings.EqualFold(k, "transfer-encoding") && strings.Contains(strings.ToLower(v), "chunked"):
+					chunked = true
+				}
 			}
 		}
-		if clen <= 0 || clen > 4096 {
-			return "", fmt.Errorf("unexpected body")
+		if chunked || clen < 0 || clen > 64*1024 {
+			// unusual answer: the edge replied, but the connection can't be reused for a 2nd request
+			return "", errNoReuse
 		}
 		b := make([]byte, clen)
 		if _, err := ioReadFull(br, b); err != nil {
 			return "", err
 		}
+		if !is200 {
+			return "", nil
+		}
 		return string(b), nil
 	}
 	body, err := get()
+	if err == errNoReuse {
+		r.ColdMs = int(time.Since(st).Milliseconds())
+		r.Ms = r.ColdMs / 2
+		if r.Ms <= 0 {
+			r.Ms = 1
+		}
+		return r, CleanProbeBytes, nil
+	}
 	if err != nil {
-		return r, 5000, err
+		return r, 5000, &probeErr{failHTTP, err}
 	}
 	r.ColdMs = int(time.Since(st).Milliseconds())
 	t2 := time.Now()
-	if _, err := get(); err != nil {
-		return r, 6000, err
+	if _, err := get(); err != nil && err != errNoReuse {
+		return r, 6000, &probeErr{failHTTP, err}
 	}
 	r.Ms = int(time.Since(t2).Milliseconds())
 	if r.Ms <= 0 {
@@ -275,6 +449,8 @@ func probeCloudflare(ctx context.Context, ip string) (CleanIP, int64, error) {
 	}
 	return r, CleanProbeBytes, nil
 }
+
+var errNoReuse = fmt.Errorf("answer not reusable")
 
 func ioReadFull(r *bufio.Reader, b []byte) (int, error) {
 	n := 0
@@ -452,6 +628,19 @@ func cloneMap(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m)+1)
 	for k, v := range m {
 		out[k] = v
+	}
+	return out
+}
+
+// ResultNodes copies the nodes of a result list.
+func ResultNodes(rs []*Result) []*Node {
+	out := make([]*Node, 0, len(rs))
+	for _, r := range rs {
+		if r == nil {
+			continue
+		}
+		n := r.Node
+		out = append(out, &n)
 	}
 	return out
 }

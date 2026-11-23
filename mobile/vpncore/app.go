@@ -23,7 +23,7 @@ import (
 )
 
 // AppVersion is shown in the UI.
-const AppVersion = "1.4.0-android"
+const AppVersion = "1.4.1-android"
 
 // EventSink receives events (name + JSON payload) on Go goroutines; Kotlin posts them to the UI.
 // Names: progress, results, subs, conn, log, test:start, test:done, speed, speed:error, cleanscan, cleanips, warp.
@@ -343,15 +343,21 @@ func Call(method string, args string) (out string, err error) {
 		res, err = a.feat.ImportWarp(in.Text)
 	case "resetWarp":
 		res = a.feat.ResetWarp()
+	case "retryWarp":
+		a.mu.Lock()
+		fb := a.settings.WarpFallback
+		a.mu.Unlock()
+		err = a.conn.RetryWarp(fb)
 	case "startCleanScan":
 		a.mu.Lock()
 		s := a.settings
+		nodes := core.ResultNodes(a.results)
 		a.mu.Unlock()
 		conc := 32
 		if runtime.GOARCH == "arm" || runtime.GOARCH == "386" {
 			conc = 16
 		}
-		err = a.feat.StartCleanScan(s, conc)
+		err = a.feat.StartCleanScan(s, nodes, conc)
 	case "cancelCleanScan":
 		a.feat.CancelCleanScan()
 	case "cleanEstimate":

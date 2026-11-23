@@ -1,3 +1,5 @@
+//go:build live
+
 package core
 
 // WarpEndpointForTest exposes warpEndpoint to the mobile live test.

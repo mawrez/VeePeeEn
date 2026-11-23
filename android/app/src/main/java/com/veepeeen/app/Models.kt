@@ -129,6 +129,7 @@ data class Conn(
     val iranDirect: Boolean = false,
     val cleanIp: String = "",
     val note: String = "",
+    val warpAvail: Boolean = false,
 ) {
     val connected get() = state == "connected"
     val busy get() = state == "connecting"
@@ -140,7 +141,7 @@ data class Conn(
             o.optLong("since"), o.optInt("latency"), o.optInt("coldLatency"), o.optBoolean("tunnelDns"),
             o.optLong("up"), o.optLong("down"), o.optLong("totalUp"), o.optLong("totalDown"),
             o.optBoolean("warp"), o.optString("exitIp"), o.optString("exitCc"), o.optInt("backups"),
-            o.optInt("switches"), o.optBoolean("iranDirect"), o.optString("cleanIp"), o.optString("note"),
+            o.optInt("switches"), o.optBoolean("iranDirect"), o.optString("cleanIp"), o.optString("note"), o.optBoolean("warpAvail"),
         )
     }
 }

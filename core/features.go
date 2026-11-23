@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -148,7 +149,9 @@ func ScanEstimate(n int) int64 { return int64(n) * CleanProbeBytes }
 
 // StartCleanScan probes s.CleanIPSample edge IPs (+ the user's own list) in the background.
 // Data: at most ~7 KB per reachable IP. Runs direct, never through the VPN.
-func (f *Features) StartCleanScan(s Settings, concurrency int) error {
+//
+// nodes are the user's current configs; their CDN site names are used for the probes.
+func (f *Features) StartCleanScan(s Settings, nodes []*Node, concurrency int) error {
 	f.mu.Lock()
 	if f.scanCancel != nil {
 		f.mu.Unlock()
@@ -170,8 +173,16 @@ func (f *Features) StartCleanScan(s Settings, concurrency int) error {
 			f.mu.Unlock()
 		}()
 		t0 := time.Now()
-		found := ScanCleanIPs(ctx, n, extra, concurrency, func(p CleanScanProgress) {
+		hosts := CDNFrontHosts(nodes, 4)
+		if len(hosts) > 0 {
+			f.logf("Clean IP scan: probe names from your CDN configs: %s", strings.Join(hosts, ", "))
+		} else {
+			f.logf("Clean IP scan: no Cloudflare CDN configs with TLS found; probing with %s (may be filtered)", DefaultProbeHost)
+		}
+		var lastP CleanScanProgress
+		found := ScanCleanIPs(ctx, n, extra, hosts, concurrency, func(p CleanScanProgress) {
 			f.mu.Lock()
+			lastP = p
 			f.scanLast = p
 			f.mu.Unlock()
 			f.emit("cleanscan", p)
@@ -179,6 +190,14 @@ func (f *Features) StartCleanScan(s Settings, concurrency int) error {
 		cancelled := ctx.Err() != nil
 		f.logf("Clean IP scan %s in %s: %d of %d answered%s", map[bool]string{true: "cancelled", false: "finished"}[cancelled],
 			time.Since(t0).Round(time.Second), len(found), n+len(extra), bestLine(found))
+		f.mu.Lock()
+		lp := lastP
+		f.mu.Unlock()
+		lastP = lp
+		f.logf("Clean IP scan: probe name %s; failed at TCP %d, TLS %d, HTTP %d", lastP.Host, lastP.FailTCP, lastP.FailTLS, lastP.FailHTTP)
+		if lastP.Error != "" {
+			f.logf("Clean IP scan: %s", lastP.Error)
+		}
 		if len(found) > 0 || !cancelled {
 			st := CleanIPState{ScannedAt: time.Now().Unix(), Tested: n + len(extra), IPs: found}
 			f.mu.Lock()
